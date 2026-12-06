@@ -43,7 +43,7 @@ function public_route(array $seg, string $method): void {
     // are blocked so an exposed link can't be exploited.
     // The result page (unguessable order id) never asks for the code again, and a checkout
     // page that was unlocked carries a signed token, so an expired session can't block a payment.
-    $needPc = (int)($link['passcode_on'] ?? 0) === 1 && trim((string)($link['passcode'] ?? '')) !== '' && !in_array($action, ['success', 'authorization'], true);
+    $needPc = (int)($link['passcode_on'] ?? 0) === 1 && trim((string)($link['passcode'] ?? '')) !== '' && !in_array($action, ['success'], true);
     if ($needPc) {
         $lid = (int)$link['id'];
         $unlockedAt = (int)($_SESSION['pc_ok'][$lid] ?? 0);
@@ -70,7 +70,8 @@ function public_route(array $seg, string $method): void {
             if (($seg[3] ?? '')==='capture' && $method==='POST') { public_paypal_capture($company, $link); return; }
             break;
         case 'success': public_success($company, $link); return;
-        case 'authorization': public_authorization_pdf($company, $link); return;
+        // Authorization PDF is admin-only; customers never see it.
+        case 'authorization': public_not_found(); return;
     }
     public_not_found();
 }
@@ -1821,11 +1822,11 @@ function public_success(array $company, array $link): void {
         echo '<div class="flex justify-between"><span class="text-slate-500">Transaction</span><span class="font-mono text-xs">'.h($order['txn_id'] ?: '-').'</span></div>';
         echo '</div>';
 
-        // Everything after payment is automatic: the authorization is signed from the
-        // customer's name, IP / device / time are captured and the feedback is written
-        // and filed for the admin - the customer has nothing further to do.
+        // The customer only ever sees the payment-successful page. The signed
+        // authorization and the captured terms are recorded server-side for the
+        // admin panel only - nothing about it is shown to the customer here.
         echo '<div class="mt-5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm px-4 py-3 font-medium text-left" data-testid="confirmation-recorded">&#10003; Your payment confirmation has been recorded and shared with '.h($company['name']).'. No further action is needed.</div>';
-        try { order_adopt_signature($order); echo public_authorization_section($company, $link, $order); }
+        try { order_adopt_signature($order); }
         catch (\Throwable $e) { error_log('[farepay authorization] '.$e->getMessage()); }
     } elseif ($order && $order['status'] === 'failed') {
         // Short and simple: the reason, the card, what to do. No gateway names or technical detail.
