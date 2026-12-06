@@ -1,0 +1,43 @@
+# FARE PAY front-controller routing for Apache (mod_rewrite + PHP-FPM/mod_php).
+# On the PHP built-in server this file is ignored (router.php handles routing).
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Never serve the private data folder (DB, secret.key, generated PDFs) even
+    # though the files exist. Documents are delivered via the /admin/.../doc route.
+    RewriteRule ^data(/|$) - [F,L]
+
+    # Serve real existing files and directories directly (assets, etc.)
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Everything else goes through the single front controller.
+    RewriteRule ^ router.php [L]
+</IfModule>
+
+# Never serve the database, secrets or key files over HTTP.
+<FilesMatch "\.(sqlite|sqlite3|db|key|env|sql)$">
+    Require all denied
+</FilesMatch>
+
+# Block direct access to the internal folders (documents are served via /admin routes).
+RedirectMatch 404 ^/(data|lib|controllers|scripts|views|memory|test_reports)(/|$)
+RedirectMatch 404 ^/vendor/.*\.php$
+RedirectMatch 404 ^/bootstrap\.php$
+
+# Speed: compress text files (CSS, JS, SVG, JSON) and let browsers keep the static files.
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/css application/javascript text/javascript application/json image/svg+xml application/manifest+json
+</IfModule>
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 30 days"
+    ExpiresByType application/javascript "access plus 30 days"
+    ExpiresByType text/javascript "access plus 30 days"
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+    ExpiresByType image/x-icon "access plus 30 days"
+    ExpiresByType font/woff2 "access plus 30 days"
+</IfModule>

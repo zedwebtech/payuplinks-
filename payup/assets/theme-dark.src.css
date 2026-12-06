@@ -1,0 +1,47 @@
+/* ===== Hand-tuned "dim navy" layer (appended after the generated twins) ===== */
+html.dark { color-scheme: dark; --ink: #e3e9f6; --navy: #9cb3ec; --navy-d: #b5c7f2; --navy-t: rgba(156,179,236,.12); --navy-l: #2f416a; --line: #2b3a5c; --line-s: #3a4b72; --canvas: #111a2e;
+  background-color: #111a2e; scrollbar-color: #34466e #111a2e; }
+html.dark body, html.dark body.bg-slate-50 { background-color: #111a2e; color: #e3e9f6; }
+html.dark ::selection { background: rgba(156,179,236,.35); color: #fff; }
+html.dark iframe { color-scheme: light; }
+
+/* Cards: thin hairline + soft depth */
+html.dark .bg-white.rounded-2xl.border, html.dark .bg-white.rounded-3xl.border, html.dark .bg-white.rounded-2xl.shadow-xl, html.dark .bg-white.rounded-2xl.shadow-sm,
+html.dark body .kpi, html.dark body .dash-card {
+  border-width: 1px; border-color: #2b3a5c;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03), 0 16px 36px -22px rgba(2,6,20,.9);
+}
+html.dark .bg-white.rounded-2xl.border.border-dashed, html.dark .bg-white.rounded-3xl.border.border-dashed { border-color: #44577f; box-shadow: none; }
+html.dark :is(.rounded-2xl, .rounded-3xl, .dash-card) :is(.bg-white.rounded-2xl.border, .bg-white.rounded-3xl.border, .bg-white.rounded-2xl.shadow-sm, .bg-white.rounded-2xl.shadow-xl) { border-color: #2b3a5c; box-shadow: none; }
+html.dark body .card-hover.card-hover:hover, html.dark body .kpi:hover { border-color: #3c5687; }
+html.dark body .kpi .kpi-ico { background: rgba(156,179,236,.12); color: #b5c7f2; border-color: #2f416a; }
+html.dark body .dash-bar { background: rgba(156,179,236,.14); }
+html.dark body .dash-bar > span { background: #9cb3ec; }
+
+/* Buttons */
+html.dark :is(a, button):is(.from-brand-500, .from-sky-500, .from-indigo-500, .bg-brand-500, .bg-brand-600, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-emerald-500, .bg-emerald-600) { background-color: #2f4fa8; background-image: none; color: #fff; }
+html.dark :is(a, button):is(.from-brand-500, .from-sky-500, .from-indigo-500, .bg-brand-500, .bg-brand-600, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-emerald-500, .bg-emerald-600):hover { background-color: #3a5cc0; }
+html.dark :is(a, button):is(.from-brand-500, .from-sky-500, .from-indigo-500, .bg-brand-500, .bg-brand-600, .bg-sky-500, .bg-sky-600, .bg-emerald-500, .bg-emerald-600, .bg-rose-500, .bg-rose-600, .bg-amber-500, .bg-slate-900, .bg-slate-800) {
+  border: 1px solid rgba(255,255,255,.1); box-shadow: 0 6px 16px -10px rgba(2,6,20,.95);
+}
+
+html.dark :is(a, button):is(.bg-slate-900, .bg-slate-800, .bg-slate-700, .bg-brand-700) { background-color: #26365c; color: #fff; }
+html.dark :is(a, button):is(.bg-slate-900, .bg-slate-800, .bg-slate-700, .bg-brand-700):hover { background-color: #2f4270; }
+
+/* Inputs */
+html.dark input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=file]):not([type=color]):not(.bg-transparent),
+html.dark select:not(.pl-x):not(.bg-transparent), html.dark textarea:not(.pl-x):not(.bg-transparent) { background-color: #16203a; color: #e3e9f6; border-color: #3a4b72; }
+html.dark input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]):not([type=file]):not([type=color]):focus,
+html.dark select:not(.pl-x):focus, html.dark textarea:not(.pl-x):focus { border-color: #9cb3ec; box-shadow: 0 0 0 3px rgba(156,179,236,.18); outline: none; }
+html.dark select option, html.dark select optgroup { background-color: #1a2540; color: #e3e9f6; }
+html.dark input::placeholder, html.dark textarea::placeholder { color: #7484aa; }
+html.dark input[type=file] { color: #b6c2dc; }
+
+/* Header, tabs, brand */
+html.dark header.pl-topbar { background-color: #16203a; border-bottom: 1px solid #2b3a5c; box-shadow: none; }
+html.dark a.border-b-2.border-brand-500 { color: #dbe4f8; border-bottom-color: #9cb3ec; }
+html.dark .pl-mark rect { fill: #2f4fa8; }
+
+/* Highlighted dashboard rows (inline styles) */
+html.dark tr[data-ppst=review] { background: rgba(251,146,60,.10) !important; }
+html.dark tr[data-ppst=limited] { background: rgba(244,63,94,.10) !important; }
