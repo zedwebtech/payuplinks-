@@ -1,0 +1,50 @@
+{
+  "summary": "Tested PayUp Links (PHP) changes: separate signed Payment Authorization (success page section + PDF route), invoice/receipt PDFs without consent pages, PayPal review-pack logos, and offline generators (logo/services/terms/feedback). All requested checks pass. One medium relevance bug found in the offline services generator keyword matching.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "lib/localgen.php local_generate_services", "issue": "Keywords are matched with a leading \\b only, so short keys match the start of unrelated words: 'bike repair' -> BI/Data Analytics + IT-support services ('bi','repair'); 'air conditioning repair' -> AI/Automation ('ai'); 'apparel boutique' -> Mobile App services ('app'); 'plant care' -> Business consulting ('plan'). Fix: use a whole-word match '/\\b'.k.'\\b/i' (or require a word boundary after short keys <=3 chars), and drop the over-broad 'repair' from IT support."},
+      {"endpoint": "lib/localgen.php lg_compose_services", "issue": "Topics not in the bank (e.g. 'pet grooming') fall back to templates, giving generic or odd names like 'Pet Grooming Integration Service', 'Pet Grooming Design Package', 'Pet Grooming Documentation', 'Pet Grooming Development'. Acceptable but weak relevance."},
+      {"endpoint": "lib/localgen.php lg_feedback_letter (rating<=3)", "issue": "Low-rating letters can open with positive lines ('...everything is working as expected.') followed by complaints. The opening pool should be filtered by rating."},
+      {"endpoint": "lib/localgen.php local_generate_terms", "issue": "Terms are not tracked for repeats (logos and feedback are). 30/30 runs were unique in testing, but there is no 'never repeat' guarantee."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Payment Authorization PDF", "issues": ["Company logo is shown very small (48px block; the square logo's content is tiny)", "Payment date row is server/UTC time (Dec 6 1:27 AM) and the signed-at line is local (Dec 5 7:27 PM CST). The mixed timezones may confuse readers.", "Signed-terms clauses are bullets in the PDF but numbered on the success page"]},
+      {"screen": "Success page", "issues": ["The authorization section sits below the order summary and the 'confirmation recorded' box, not directly under the 'Payment Successful' heading. Acceptable.", "The summary shows Method 'PayPal' while the authorization statement and PDF say 'Visa card ending 5612' (PayPal card processing). Consistent with the data but could confuse."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/payup_cli_check.php", "/app/tests/payup_docs_logo_check.php"],
+  "action_items": [
+    "Fix whole-word keyword matching in local_generate_services so 'bike', 'air', 'apparel' and 'plant' do not map to BI, AI, App and consulting banks",
+    "Optional: filter feedback openings by rating; track used terms to guarantee no repeats; enlarge the logo in the authorization PDF; remove dead AI code after the early returns in lib/ai.php"
+  ],
+  "critical_code_review_comments": [
+    "lib/ai.php: ai_generate_logo, ai_generate_services, ai_generate_terms and ai_generate_feedback return early, leaving large unreachable code blocks. Remove them or put them behind a flag.",
+    "lg_used_add keeps up to 6000/20000 entries as one JSON blob in settings via global_get/global_set, and does a read-modify-write with no locking, so concurrent generations can lose entries (possible repeats).",
+    "public_authorization_pdf correctly scopes by uid + company + link + status='paid'. An unknown order or missing ?order= returns 404, and no PDF is leaked.",
+    "Test artifact: tests/payup_cli_check.php names logo2 '.png' because it runs str_contains on the whole base64 string. The file is actually a JPEG produced by sanitize_logo_data_uri. This is a test-script bug only."
+  ],
+  "verified": [
+    "php tests/payup_cli_check.php ran in about 1.7s: 3 logos, 12 relevant unique services, terms mention 'Five Code Lab LLC' and 'NMI', 3 different feedback letters, 4 PDFs rendered",
+    "inv2.pdf and rcp2.pdf: 1 page each, no 'SIGNED PAYMENT AUTHORIZATION' / 'AUTHORISED SIGNATURE' text",
+    "auth.pdf (2 pages): 'PAYMENT AUTHORIZATION', customer 'James Joshua', embedded logo image, payment summary and signed terms",
+    "sup2.pdf: embedded 256x256 JPEG logo (pdfimages)",
+    "txn_info_html, fulfillment_html and supplier_info_html contain <img for companies 1,2,3,537,538,547,548,562 (all have logos)",
+    "ai_generate_logo called twice with the same name gives different PNG data URIs",
+    "Services 20 and 40 for 6 topics: exact count, no duplicates",
+    "10 feedback letters all unique",
+    "GET /authorization?order=9c9f82c63deb594a returns 200 application/pdf inline; a bad order or no order returns 404 HTML",
+    "Success page (desktop and mobile 390px): Payment Successful plus all authorization-* testids; the terms toggle expands 9 numbered clauses; the signature is in a script font; signed-at and View PDF link (target=_blank) work; no horizontal overflow",
+    "/ and /admin/login return 200; no PHP warnings or fatals in payup logs"
+  ],
+  "updated_files": ["/app/tests/payup_docs_logo_check.php (new regression script)"],
+  "success_rate": {"backend": "100% of requested checks (41/41 CLI assertions); 1 relevance bug in services keyword matching", "frontend": "100%"},
+  "seed_data_creation": "None. The scripts wrote only the expected rows: a documents row for the authorization PDF, plus local_logo_used / local_logo_pairs / local_feedback_used settings entries from the generator runs.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PHP app at /app/payup on port 3000 (supervisor 'payup'). No admin credentials; test admin generators via the PHP CLI (bootstrap as in tests/payup_cli_check.php). Run php /app/tests/payup_docs_logo_check.php for regression. Test success page: /cotech-media-llc/b7790e68a8a5/success?order=9c9f82c63deb594a"
+}

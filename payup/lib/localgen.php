@@ -172,7 +172,7 @@ function lg_service_bank(): array {
         'ecommerce|e-commerce|shop|store|shopify|woocommerce|magento|product' => 'E-Commerce Development|Shopify Store Setup|WooCommerce Store Build|Product Catalog Setup|Payment Gateway Integration|Shopping Cart Optimization|E-Commerce Store Redesign|Product Page Design|Inventory Sync Setup|Marketplace Listing Service|Checkout Flow Optimization|Store Migration Service|Shopify Theme Customization|Abandoned Cart Recovery Setup|Product Photography Editing',
         'ai|automation|chatbot|machine learning|ml|bot|zapier|workflow' => 'AI Chatbot Development|Workflow Automation Setup|Machine Learning Model Development|AI Integration Service|Process Automation Consulting|Zapier Automation Setup|Custom Bot Development|Document Processing Automation|AI Content Workflow Setup|Predictive Analytics Model|Natural Language Processing Setup|Robotic Process Automation',
         'crm|erp|salesforce|hubspot|zoho|business software' => 'CRM Development|CRM Setup & Configuration|Salesforce Customization|HubSpot CRM Setup|Zoho CRM Implementation|ERP System Integration|Sales Pipeline Automation|CRM Data Migration|Custom CRM Dashboard|CRM Training Session|Customer Portal Development|Invoice Automation Setup',
-        'it|support|hardware|computer|repair|network|tech support|helpdesk|pc|laptop|reboot' => 'Remote IT Support|Computer Diagnostics|Hardware Troubleshooting|Network Setup & Configuration|Operating System Reinstall|Virus & Malware Removal|Data Recovery Service|Printer & Peripheral Setup|Wi-Fi Network Optimization|Software Installation Service|PC Performance Tune-Up|Email Account Configuration|IT Helpdesk Plan|Device Security Setup|System Backup Configuration|Router Configuration|Laptop Optimization Service|Annual Tech Support Plan',
+        'it|support|hardware|computer|computer repair|pc repair|laptop repair|network|tech support|helpdesk|pc|laptop|reboot' => 'Remote IT Support|Computer Diagnostics|Hardware Troubleshooting|Network Setup & Configuration|Operating System Reinstall|Virus & Malware Removal|Data Recovery Service|Printer & Peripheral Setup|Wi-Fi Network Optimization|Software Installation Service|PC Performance Tune-Up|Email Account Configuration|IT Helpdesk Plan|Device Security Setup|System Backup Configuration|Router Configuration|Laptop Optimization Service|Annual Tech Support Plan',
         'photo|photography|image|retouch' => 'Photo Editing & Retouching|Background Removal Service|Product Photo Editing|Image Color Correction|Photo Restoration|Batch Image Optimization|Portrait Retouching|Real Estate Photo Editing|Image Masking Service|Photo Manipulation',
         'consult|consulting|strategy|business|startup|plan' => 'Business Strategy Consultation|Startup Launch Consulting|Digital Transformation Plan|Business Plan Writing|Market Research Report|Competitor Analysis Report|Pitch Deck Design|Go-To-Market Strategy|Process Improvement Consulting|Technology Roadmap Planning|Product Strategy Workshop|One-to-One Expert Session',
         'account|finance|bookkeeping|tax|payroll' => 'Bookkeeping Service|Financial Report Preparation|Tax Filing Assistance|Payroll Setup|Invoice & Billing Setup|Budget Planning Session|Financial Dashboard Setup|Accounts Reconciliation|QuickBooks Setup|Expense Tracking Setup',
@@ -197,7 +197,7 @@ function local_generate_services(string $hint = '', int $count = 20): array {
         $tl = strtolower($t); $pool = [];
         foreach ($bank as $cat) {
             foreach ($cat['k'] as $k) {
-                if (preg_match('/\b' . preg_quote($k, '/') . '/i', $tl) || (strlen($tl) >= 3 && str_starts_with($k, $tl))) { $pool = array_merge($pool, $cat['v']); break; }
+                if (preg_match('/\b' . preg_quote($k, '/') . 's?\b/i', $tl) || (strlen($tl) >= 4 && str_starts_with($k, $tl))) { $pool = array_merge($pool, $cat['v']); break; }
             }
         }
         if (!$pool) $pool = lg_compose_services($t);
@@ -293,6 +293,10 @@ function local_generate_terms(string $companyName, string $services = '', string
     ]);
     $o = '';
     foreach ($c as $i => $line) $o .= ($i + 1) . '. ' . $line . "\n";
+    $h = substr(md5($o), 0, 12);
+    static $depth = 0;
+    if (in_array($h, lg_used_get('local_terms_used'), true) && $depth < 20) { $depth++; $again = local_generate_terms($companyName, $services, $cardMerchant, $ppMerchant, $niche, $gatewayLabel); $depth--; return $again; }
+    lg_used_add('local_terms_used', $h, 5000);
     return trim($o);
 }
 
@@ -358,7 +362,7 @@ function lg_feedback_letter(string $co, string $cust, string $custCo, string $ci
     $tier = random_int(1, 100); $nAng = $tier <= 32 ? 2 : ($tier <= 75 ? 3 : 5);
     $sent = [lg_pick($open)];
     foreach (array_slice($keys, 0, $nAng) as $k) { $a = $angles[$k]; shuffle($a); $sent[] = $a[0]; if ($nAng >= 5 && random_int(0, 1)) $sent[] = $a[1]; }
-    if ($rating <= 3) { $sent = [lg_pick($open)]; $l = $low[$rating]; shuffle($l); $sent = array_merge($sent, array_slice($l, 0, 2)); $sent[] = lg_pick($angles['paperwork']); }
+    if ($rating <= 3) { $sent = [lg_pick(array_values(array_filter($open, fn($x) => !preg_match('/thanks|working as expected|went well|deserves|honest take/i', $x))))]; $l = $low[$rating]; shuffle($l); $sent = array_merge($sent, array_slice($l, 0, 2)); $sent[] = lg_pick($angles['paperwork']); }
     elseif ($rating === 4) array_splice($sent, random_int(1, count($sent)), 0, [lg_pick($fourStar)]);
     if ($rating >= 4) $sent[] = lg_pick($recommend);
     $sent = array_map(fn($x) => lg_fill($x, $v), $sent);

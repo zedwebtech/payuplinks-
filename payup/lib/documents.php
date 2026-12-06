@@ -1032,7 +1032,7 @@ function authorization_html(array $company, array $order, array $link): string {
     $kv = '';
     foreach ($rows as $k => $v) if (trim($v) !== '') $kv .= '<tr><td style="padding:6px 0;color:#64748b;width:34%;border-bottom:1px solid #eef2f7">' . h($k) . '</td><td style="padding:6px 0;font-weight:bold;color:#0f172a;border-bottom:1px solid #eef2f7">' . h($v) . '</td></tr>';
     return '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:' . $bodyF . ',sans-serif;color:#1f2937;font-size:11.5px;margin:0;padding:34px 40px}table{width:100%;border-collapse:collapse}</style></head><body>'
-        . '<table><tr><td style="vertical-align:top">' . doc_logo_block($company, '48px', false) . '<div style="font-family:' . $headF . ';font-size:19px;font-weight:bold;color:#0f172a">' . $cName . '</div><div style="color:#64748b;font-size:10px;margin-top:3px">' . $contact . '</div></td>'
+        . '<table><tr><td style="vertical-align:top">' . doc_logo_block($company, '78px', false) . '<div style="font-family:' . $headF . ';font-size:19px;font-weight:bold;color:#0f172a">' . $cName . '</div><div style="color:#64748b;font-size:10px;margin-top:3px">' . $contact . '</div></td>'
         . '<td style="vertical-align:top;text-align:right"><div style="font-family:' . $headF . ';font-size:24px;font-weight:bold;color:' . $pri . ';letter-spacing:1px">PAYMENT AUTHORIZATION</div><div style="color:#64748b;font-size:10px;margin-top:4px">Signed electronically by the customer</div></td></tr></table>'
         . '<div style="height:4px;background:' . $pri . ';border-radius:3px;margin:14px 0 16px"></div>'
         . '<div style="background:' . $soft . ';border-radius:10px;padding:10px 16px;margin-bottom:16px"><table>' . $kv . '</table></div>'
