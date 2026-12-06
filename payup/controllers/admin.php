@@ -1021,7 +1021,6 @@ function admin_dashboard_section(): void {
 /* AI service-name generator endpoint (JSON). Used by the new/edit company forms. */
 function admin_services_generate(): void {
     csrf_check();
-    if (!ai_available()) json_out(['ok'=>false, 'error'=>'AI is not configured on this server.'], 400);
     @set_time_limit(120);
     $body = json_decode(file_get_contents('php://input'), true) ?: $_POST;
     if (!is_array($body)) $body = [];
@@ -1035,7 +1034,6 @@ function admin_services_generate(): void {
 /* AI Terms & Conditions generator endpoint (JSON). */
 function admin_terms_generate(): void {
     csrf_check();
-    if (!ai_available()) json_out(['ok'=>false, 'error'=>'AI is not configured on this server.'], 400);
     @set_time_limit(120);
     $body = json_decode(file_get_contents('php://input'), true) ?: $_POST;
     if (!is_array($body)) $body = [];
@@ -1057,7 +1055,8 @@ function admin_terms_generate(): void {
         $name = $cardMerchant;
     }
     if ($name === '') $name = $cid > 0 ? trim((string)(company_by_id($cid)['name'] ?? 'This Company')) : 'This Company';
-    $terms = ai_generate_terms($name, $services, $cardMerchant, $ppMerchant, niche_of_cid($cid));
+    $gwLabel = $gateway === 'paypal' ? 'PayPal' : (['authnet'=>'Authorize.Net','nmi'=>'NMI','stripe'=>'Stripe','quickbooks'=>'QuickBooks Payments'][$provider] ?? 'the card payment processor');
+    $terms = ai_generate_terms($name, $services, $cardMerchant, $ppMerchant, niche_of_cid($cid), $gwLabel);
     if ($terms === '') { $why = ai_last_error(); json_out(['ok'=>false, 'error'=>'Could not generate terms right now' . ($why !== '' ? ' - ' . $why : '') . '. Please try again or check the AI key on the API Keys page.'], 502); }
     json_out(['ok'=>true, 'terms'=>$terms, 'merchant'=>$name]);
 }
@@ -1065,7 +1064,6 @@ function admin_terms_generate(): void {
 /* AI company-logo generator endpoint (JSON). Returns a data:image URI. */
 function admin_logo_generate(): void {
     csrf_check();
-    if (!ai_available()) json_out(['ok'=>false, 'error'=>'AI is not configured on this server.'], 400);
     @set_time_limit(120);
     $body = json_decode(file_get_contents('php://input'), true) ?: $_POST;
     if (!is_array($body)) $body = [];
@@ -1083,8 +1081,8 @@ function admin_logo_generate(): void {
  * $nameFieldId is the id of the company-name input used to steer AI generation. */
 function logo_picker_widget(string $suffix, string $current = '', string $nameFieldId = ''): string {
     $hasLogo = trim($current) !== '';
-    $genBtn = ai_available()
-        ? '<button type="button" data-testid="logo-generate-'.h($suffix).'" onclick="plGenLogo(this,\''.h($suffix).'\',\''.h($nameFieldId).'\')" class="rounded-lg bg-gradient-to-r from-brand-500 to-indigo-700 text-white text-xs font-semibold px-3 py-2 hover:opacity-95 disabled:opacity-60">&#10024; Generate with AI</button>'
+    $genBtn = true
+        ? '<button type="button" data-testid="logo-generate-'.h($suffix).'" onclick="plGenLogo(this,\''.h($suffix).'\',\''.h($nameFieldId).'\')" class="rounded-lg bg-gradient-to-r from-brand-500 to-indigo-700 text-white text-xs font-semibold px-3 py-2 hover:opacity-95 disabled:opacity-60">&#10024; Generate logo</button>'
         : '';
     return '<div data-testid="logo-widget-'.h($suffix).'">
         <label class="block text-xs font-semibold text-slate-500 mb-1">COMPANY LOGO <span class="text-slate-400 normal-case">(shown on invoices, receipts & checkout)</span></label>
@@ -1112,9 +1110,9 @@ function logo_picker_js(): string {
     function plClearLogo(suffix){plSetLogo(suffix,"");var m=document.getElementById("logoMsg_"+suffix);if(m)m.textContent="";}
     function plUploadLogo(inp,suffix){var f=inp.files&&inp.files[0];var m=document.getElementById("logoMsg_"+suffix);if(!f)return;if(f.size>3*1024*1024){if(m){m.textContent="Image too large (max 3MB).";m.className="text-[11px] text-rose-500";}inp.value="";return;}var r=new FileReader();r.onload=function(){plSetLogo(suffix,r.result);if(m){m.textContent="Logo ready.";m.className="text-[11px] text-emerald-600";}};r.readAsDataURL(f);inp.value="";}
     async function plGenLogo(btn,suffix,nameId){var m=document.getElementById("logoMsg_"+suffix);var nm=nameId&&document.getElementById(nameId)?document.getElementById(nameId).value:"";var form=btn.closest("form");if(!nm&&form){var ni=form.querySelector("input[name=name]");if(ni)nm=ni.value;}if(!nm){if(m){m.textContent="Enter a company name first.";m.className="text-[11px] text-rose-500";}return;}
-      var orig=btn.innerHTML;btn.disabled=true;btn.innerHTML="\u2726 Generating\u2026";if(m){m.textContent="Generating logo with AI (may take ~15s)\u2026";m.className="text-[11px] text-slate-400";}
+      var orig=btn.innerHTML;btn.disabled=true;btn.innerHTML="\u2726 Generating\u2026";if(m){m.textContent="Creating a unique logo\u2026";m.className="text-[11px] text-slate-400";}
       try{var r=await fetch("/admin/logo/generate",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":"'.csrf_token().'"},body:JSON.stringify({name:nm})});var d=await r.json();
-        if(d.ok&&d.logo){plSetLogo(suffix,d.logo);if(m){m.textContent="AI logo generated.";m.className="text-[11px] text-emerald-600";}}else{if(m){m.textContent=d.error||"Could not generate logo.";m.className="text-[11px] text-rose-500";}}
+        if(d.ok&&d.logo){plSetLogo(suffix,d.logo);if(m){m.textContent="Logo generated - click again for a different design.";m.className="text-[11px] text-emerald-600";}}else{if(m){m.textContent=d.error||"Could not generate logo.";m.className="text-[11px] text-rose-500";}}
       }catch(e){if(m){m.textContent="Generation failed.";m.className="text-[11px] text-rose-500";}}
       btn.disabled=false;btn.innerHTML=orig;}
     </script>';
@@ -1123,7 +1121,6 @@ function logo_picker_js(): string {
 /* Reusable "Generate with AI" control shown above a services textarea.
  * $suffix keeps element ids unique when several forms exist on one page. */
 function services_ai_widget(string $suffix, string $targetName = 'services', bool $withCount = false, int $defaultCount = 20): string {
-    if (!ai_available()) return '';
     $countField = $withCount
         ? '<input id="svcCount_'.h($suffix).'" data-testid="ai-services-count-'.h($suffix).'" type="number" min="1" max="40" value="'.$defaultCount.'" title="How many services to generate"
              class="w-16 rounded-lg border border-brand-200 bg-white px-2 py-2 text-xs text-center focus:ring-2 focus:ring-brand-500 outline-none">'
@@ -1135,7 +1132,7 @@ function services_ai_widget(string $suffix, string $targetName = 'services', boo
         : 'Type 3-4 categories to steer the results, or leave blank for a general digital-agency mix. This replaces the list below.';
     return '<div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3 mb-2" data-testid="ai-services-widget-'.h($suffix).'">
         <div class="flex items-center gap-1.5 mb-2"><span class="text-brand-600">&#10024;</span>
-            <span class="text-xs font-bold text-brand-700">Generate services with AI</span></div>
+            <span class="text-xs font-bold text-brand-700">Generate services</span></div>
         <div class="flex flex-col sm:flex-row gap-2">
             '.$countField.'
             <input id="svcHint_'.h($suffix).'" data-testid="ai-services-hint-'.h($suffix).'" type="text"
@@ -1274,7 +1271,7 @@ function admin_company_edit(array $company): void {
     // Niche changed but saved Terms still describe the old business -> tell the admin to regenerate them.
     if ($niche !== company_niche($company)) {
         $hasTerms = (int)db()->query("SELECT COUNT(*) FROM settings WHERE company_id=".(int)$company['id']." AND skey LIKE '%terms_conditions%' AND COALESCE(svalue,'')<>''")->fetchColumn() > 0;
-        if ($hasTerms) flash_set('info', 'Niche changed to '.NICHES[$niche].'. This company still has saved Terms & Conditions written for the old niche - open its Gateway settings and click Generate with AI (or clear them to use the built-in '.strtolower(NICHES[$niche]).' terms).');
+        if ($hasTerms) flash_set('info', 'Niche changed to '.NICHES[$niche].'. This company still has saved Terms & Conditions written for the old niche - open its Gateway settings and click Generate terms (or clear them to use the built-in '.strtolower(NICHES[$niche]).' terms).');
     }
     $stmt = db()->prepare('UPDATE companies SET name=?, address=?, phone=?, email=?, services=?, logo=?, hold_amount=?, hold_platform=?, niche=? WHERE id=?');
     $stmt->execute([$name,
@@ -3364,7 +3361,7 @@ function admin_apikeys_page(): void {
     layout_head('API Keys & Settings'); admin_topbar();
     echo '<main class="max-w-3xl mx-auto px-4 py-8">'; render_flashes();
     echo '<div class="flex items-center gap-3 mb-1"><a href="/admin" class="text-slate-400 hover:text-slate-600 text-sm">&larr; Companies</a><span class="text-slate-300">/</span><h1 class="text-xl font-extrabold text-slate-800 flex items-center gap-2">&#128273; API Keys &amp; Settings</h1></div>';
-    echo '<p class="text-sm text-slate-500 mb-5">The AI key powers customer-feedback writing and AI logo generation. Choose which key to use: the <b>Emergent Universal Key</b>, your own <b>OpenAI (ChatGPT) key</b>, or your own <b>Google Gemini key</b>. Save any of them and switch anytime - all AI features work with whichever is active. <b>Save a second key as a backup:</b> if the active key is blocked or out of balance, the next saved key is used automatically, so logos, terms and feedback keep working.</p>';
+    echo '<p class="text-sm text-slate-500 mb-5">Logos, services, terms and customer feedback are generated by the built-in generator and work without any key. The AI key is only used for the optional AI extras. Choose which key to use: the <b>Emergent Universal Key</b>, your own <b>OpenAI (ChatGPT) key</b>, or your own <b>Google Gemini key</b>. Save any of them and switch anytime - all AI features work with whichever is active. <b>Save a second key as a backup:</b> if the active key is blocked or out of balance, the next saved key is used automatically, so logos, terms and feedback keep working.</p>';
 
     echo '<form method="post" action="/admin/apikeys/save">'.csrf_field();
     echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-6">';
@@ -3480,9 +3477,9 @@ function admin_apikeys_test(): void {
 
 /* ---------------- Document (invoice / receipt) PDF download ---------------- */
 function admin_doc_download(array $company, string $uid, string $type): void {
-    $type = in_array($type, ['invoice','receipt','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true) ? $type : 'receipt';
+    $type = in_array($type, ['invoice','receipt','authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true) ? $type : 'receipt';
     $path = ''; $docNo = '';
-    if (in_array($type, ['feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true)) {
+    if (in_array($type, ['authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true)) {
         $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
         $os->execute([$uid, $company['id']]);
         $order = $os->fetch();
@@ -3493,6 +3490,7 @@ function admin_doc_download(array $company, string $uid, string $type): void {
         if ($type === 'dispute') $fb = dispute_document($company, $order, $link);
         elseif (in_array($type, ['supplier', 'txninfo', 'fulfillment'], true)) $fb = paypal_review_document($company, $order, $link, $type);
         elseif ($type === 'feedback_letter') $fb = feedback_letter_document($company, $order, $link);
+        elseif ($type === 'authorization') { order_adopt_signature($order); $fb = authorization_document($company, $order, $link); }
         else $fb = feedback_document($company, $order, $link);
         if (!$fb) { http_response_code(404); echo 'No document for this order'; return; }
         $path = $fb['path']; $docNo = $fb['no'];
@@ -3874,7 +3872,7 @@ function gateway_terms_block(int $cid, string $gateway, string $provider = '', i
     $provNames = ['authnet' => 'Authorize.Net', 'nmi' => 'NMI', 'stripe' => 'Stripe', 'quickbooks' => 'QuickBooks', 'custom' => 'Custom gateway'];
     $label = $isCard ? ($provider !== '' ? ($provNames[$provider] ?? ucfirst($provider)) : 'Card') : 'PayPal';
     $note = $merchant !== ''
-        ? 'AI will draft terms under your '.$label.' billing name: <span class="font-semibold text-slate-500" data-testid="terms-merchant-'.$gw.'">'.h($merchant).'</span>. Customers who pay via '.$label.' will tick these.'
+        ? 'Terms are drafted under your '.$label.' billing name: <span class="font-semibold text-slate-500" data-testid="terms-merchant-'.$gw.'">'.h($merchant).'</span>. Customers who pay via '.$label.' will tick these.'
         : 'Type the '.$label.' Company / Billing Name above, then click Generate - the terms are drafted under that exact billing name (no need to Save first).';
     $o = '<div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 mt-1" data-testid="gateway-terms-'.$gw.'">';
     $o .= '<div class="flex items-center justify-between gap-2 flex-wrap mb-1"><label class="block text-xs font-semibold text-slate-600 min-w-0">'.strtoupper($label).' TERMS &amp; CONDITIONS <span class="text-slate-400 font-normal normal-case">(customers who pay via '.$label.' agree to these; blank = built-in default)</span></label>';
@@ -3883,15 +3881,15 @@ function gateway_terms_block(int $cid, string $gateway, string $provider = '', i
         $cardTerms = company_terms_text($cid, 'card');
         $o .= '<button type="button" data-testid="copy-card-terms-btn" data-card-terms="'.h($cardTerms).'" onclick="plCopyCardTerms(this)" class="text-xs font-semibold text-slate-500 hover:text-slate-700 whitespace-nowrap">&#128203; Copy from Card terms</button>';
     }
-    $o .= '<button type="button" data-testid="generate-terms-btn-'.$gw.'" onclick="plGenTerms(\''.$gw.'\',this)" class="text-xs font-semibold text-brand-600 hover:text-brand-700 whitespace-nowrap">&#10024; Generate with AI</button></div></div>';
-    $o .= '<textarea name="'.$key.'" id="termsField_'.$gw.'" data-testid="terms-field-'.$gw.'" rows="7" placeholder="'.(niche_is_booking(niche_of_cid($cid)) ? 'Leave blank to use the built-in '.h(strtolower(NICHES[niche_of_cid($cid)])).' terms, or click Generate with AI.' : 'Leave blank to use the strong default digital-services terms, or click Generate with AI.').'" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed focus:ring-2 focus:ring-brand-500 outline-none">'.h($cur).'</textarea>';
+    $o .= '<button type="button" data-testid="generate-terms-btn-'.$gw.'" onclick="plGenTerms(\''.$gw.'\',this)" class="text-xs font-semibold text-brand-600 hover:text-brand-700 whitespace-nowrap">&#10024; Generate terms</button></div></div>';
+    $o .= '<textarea name="'.$key.'" id="termsField_'.$gw.'" data-testid="terms-field-'.$gw.'" rows="7" placeholder="'.(niche_is_booking(niche_of_cid($cid)) ? 'Leave blank to use the built-in '.h(strtolower(NICHES[niche_of_cid($cid)])).' terms, or click Generate terms.' : 'Leave blank to use the strong default digital-services terms, or click Generate terms.').'" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed focus:ring-2 focus:ring-brand-500 outline-none">'.h($cur).'</textarea>';
     $o .= '<p id="termsHint_'.$gw.'" class="text-[11px] text-slate-400 mt-1">'.$note.'</p>';
     $o .= '</div>';
     return $o;
 }
 function gateway_terms_js(int $cid): string {
     return '<script>function plCopyCardTerms(btn){var fld=document.getElementById("termsField_paypal"),hint=document.getElementById("termsHint_paypal");var t=btn.getAttribute("data-card-terms")||"";if(fld.value.trim()!==""&&!confirm("Replace the current PayPal terms with your Card terms?"))return;fld.value=t;if(hint)hint.textContent="Copied your Card terms. Review the billing name, edit if needed, then Save.";var ot=btn.innerHTML;btn.innerHTML="\\u2713 Copied";setTimeout(function(){btn.innerHTML=ot;},1500);}
-async function plGenTerms(gw,btn){var fld=document.getElementById("termsField_"+gw),hint=document.getElementById("termsHint_"+gw);var prov=gw.indexOf("card_")===0?gw.slice(5).replace(/_a\d+$/,""):"";var nameEl=document.querySelector("[data-terms-name=\""+gw+"\"]")||(prov?document.querySelector("input[name=card_business_name_"+prov+"]"):(gw==="paypal"?document.querySelector("input[name=paypal_business_name]"):null));var typed=nameEl?nameEl.value.trim():"";if(prov&&typed===""){if(hint)hint.textContent="Type the Merchant / Company Name for this gateway above first - the terms are drafted under that exact name.";nameEl&&nameEl.focus();return;}btn.disabled=true;var ot=btn.textContent;btn.textContent="Generating\\u2026";if(hint)hint.textContent="Drafting terms with AI under "+(typed||"your billing name")+" (this can take ~15s)\\u2026";try{var r=await fetch("/admin/terms/generate",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":"'.csrf_token().'"},body:JSON.stringify({company_id:'.$cid.',gateway:gw,provider:prov,merchant_name:typed})});var d=await r.json();if(d.ok){fld.value=d.terms;if(hint)hint.textContent="Draft ready under \\""+(d.merchant||typed)+"\\" - review, edit if needed, then Save.";}else{if(hint)hint.textContent=d.error||"Could not generate terms.";}}catch(e){if(hint)hint.textContent="Generation failed.";}btn.disabled=false;btn.textContent=ot;}</script>';
+async function plGenTerms(gw,btn){var fld=document.getElementById("termsField_"+gw),hint=document.getElementById("termsHint_"+gw);var prov=gw.indexOf("card_")===0?gw.slice(5).replace(/_a\d+$/,""):"";var nameEl=document.querySelector("[data-terms-name=\""+gw+"\"]")||(prov?document.querySelector("input[name=card_business_name_"+prov+"]"):(gw==="paypal"?document.querySelector("input[name=paypal_business_name]"):null));var typed=nameEl?nameEl.value.trim():"";if(prov&&typed===""){if(hint)hint.textContent="Type the Merchant / Company Name for this gateway above first - the terms are drafted under that exact name.";nameEl&&nameEl.focus();return;}btn.disabled=true;var ot=btn.textContent;btn.textContent="Generating\\u2026";if(hint)hint.textContent="Drafting terms under "+(typed||"your billing name")+"\\u2026";try{var r=await fetch("/admin/terms/generate",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":"'.csrf_token().'"},body:JSON.stringify({company_id:'.$cid.',gateway:gw,provider:prov,merchant_name:typed})});var d=await r.json();if(d.ok){fld.value=d.terms;if(hint)hint.textContent="Draft ready under \\""+(d.merchant||typed)+"\\" - review, edit if needed, then Save.";}else{if(hint)hint.textContent=d.error||"Could not generate terms.";}}catch(e){if(hint)hint.textContent="Generation failed.";}btn.disabled=false;btn.textContent=ot;}</script>';
 }
 function gateway_validate_js(int $cid): string {
     return '<script>function plValidate(gw,mode,btn){var box=btn.nextElementSibling;box.textContent="Validating...";box.className="pl-vr text-xs mt-1 text-slate-400";
@@ -5571,6 +5569,7 @@ function admin_customer_detail_page(string $uid, bool $fragment = false): void {
         $docBtns = [
             ['receipt', 'Receipt PDF', 'brand'],
             ['invoice', 'Invoice PDF', 'brand'],
+            ['authorization', 'Payment Authorization', 'sky'],
         ];
         if ($hasFb) {
             if ($fbTxt !== '') $docBtns[] = ['feedback_letter', 'Feedback Letter (Customer)', 'amber'];
@@ -5584,7 +5583,7 @@ function admin_customer_detail_page(string $uid, bool $fragment = false): void {
             'rose' => 'bg-rose-50 text-rose-700 hover:bg-rose-100',
             'sky' => 'bg-sky-50 text-sky-700 hover:bg-sky-100',
         ];
-        $icons = ['dispute'=>'&#128737;&#65039; ', 'feedback'=>'&#128421;&#65039; ', 'feedback_letter'=>'&#9997;&#65039; ', 'receipt'=>'&#8681; ', 'invoice'=>'&#8681; ', 'supplier'=>'&#127970; ', 'txninfo'=>'&#128203; ', 'fulfillment'=>'&#9989; '];
+        $icons = ['authorization'=>'&#9997;&#65039; ', 'dispute'=>'&#128737;&#65039; ', 'feedback'=>'&#128421;&#65039; ', 'feedback_letter'=>'&#9997;&#65039; ', 'receipt'=>'&#8681; ', 'invoice'=>'&#8681; ', 'supplier'=>'&#127970; ', 'txninfo'=>'&#128203; ', 'fulfillment'=>'&#9989; '];
         $docLink = function (string $type, string $lab, string $col) use ($cid, $uid, $colors, $icons): string {
             $ic = $icons[$type] ?? '&#8681; ';
             return '<span class="inline-flex items-stretch rounded-xl overflow-hidden '.$colors[$col].'"><a href="/admin/company/'.$cid.'/doc/'.h($uid).'/'.$type.'" target="_blank" data-testid="customer-doc-'.$type.'" class="inline-flex items-center gap-2 text-sm font-semibold pl-4 pr-3 py-2" title="Preview">'.$ic.h($lab).'</a><a href="/admin/company/'.$cid.'/doc/'.h($uid).'/'.$type.'?dl=1" data-testid="customer-doc-'.$type.'-dl" class="inline-flex items-center px-2.5 border-l border-white/60 text-base" title="Download PDF">&#8681;</a></span>';

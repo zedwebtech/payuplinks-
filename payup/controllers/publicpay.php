@@ -43,7 +43,7 @@ function public_route(array $seg, string $method): void {
     // are blocked so an exposed link can't be exploited.
     // The result page (unguessable order id) never asks for the code again, and a checkout
     // page that was unlocked carries a signed token, so an expired session can't block a payment.
-    $needPc = (int)($link['passcode_on'] ?? 0) === 1 && trim((string)($link['passcode'] ?? '')) !== '' && $action !== 'success';
+    $needPc = (int)($link['passcode_on'] ?? 0) === 1 && trim((string)($link['passcode'] ?? '')) !== '' && !in_array($action, ['success', 'authorization'], true);
     if ($needPc) {
         $lid = (int)$link['id'];
         $unlockedAt = (int)($_SESSION['pc_ok'][$lid] ?? 0);
@@ -70,6 +70,7 @@ function public_route(array $seg, string $method): void {
             if (($seg[3] ?? '')==='capture' && $method==='POST') { public_paypal_capture($company, $link); return; }
             break;
         case 'success': public_success($company, $link); return;
+        case 'authorization': public_authorization_pdf($company, $link); return;
     }
     public_not_found();
 }
@@ -1824,6 +1825,8 @@ function public_success(array $company, array $link): void {
         // customer's name, IP / device / time are captured and the feedback is written
         // and filed for the admin - the customer has nothing further to do.
         echo '<div class="mt-5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm px-4 py-3 font-medium text-left" data-testid="confirmation-recorded">&#10003; Your payment confirmation has been recorded and shared with '.h($company['name']).'. No further action is needed.</div>';
+        try { order_adopt_signature($order); echo public_authorization_section($company, $link, $order); }
+        catch (\Throwable $e) { error_log('[farepay authorization] '.$e->getMessage()); }
     } elseif ($order && $order['status'] === 'failed') {
         // Short and simple: the reason, the card, what to do. No gateway names or technical detail.
         $dx = decline_info($order);
@@ -1869,6 +1872,46 @@ function public_success(array $company, array $link): void {
     echo '<a href="/'.h($company['slug']).'/'.h($link['token']).'" class="mt-6 inline-block text-sm font-semibold text-brand-600">&larr; Back</a>';
     echo '</div></div>';
     layout_foot();
+}
+
+/* "Signed Payment Authorization" shown under the success message (its own section, not on the invoice / receipt). */
+function public_authorization_section(array $company, array $link, array $order): string {
+    $sig = trim((string)($order['feedback_signature'] ?? ''));
+    if ($sig === '') return '';
+    $meta = json_decode((string)($order['feedback_meta'] ?? ''), true) ?: [];
+    $terms = trim((string)($meta['terms_text'] ?? '')) !== '' ? (string)$meta['terms_text'] : feedback_terms_text_for_order($order, $sig);
+    $tp = terms_intro_and_clauses($terms);
+    $at = sig_local_time($meta); if ($at === '' && !empty($meta['terms_accepted_at'])) $at = date('F j, Y g:i A', strtotime((string)$meta['terms_accepted_at']));
+    $li = '';
+    foreach ($tp['clauses'] as $i => $c) $li .= '<li data-testid="authorization-clause-'.($i + 1).'">'.h((string)$c).'</li>';
+    $pdf = '/'.h($company['slug']).'/'.h($link['token']).'/authorization?order='.h((string)$order['uid']);
+    return '<style>@font-face{font-family:PlSig;src:url(/assets/fonts/GreatVibes-Regular.ttf) format("truetype")}</style><div class="mt-6 text-left rounded-2xl border border-slate-200 bg-white" data-testid="authorization-section">'
+        . '<div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2"><div class="font-bold text-slate-800 text-sm" data-testid="authorization-title">&#9997;&#65039; Signed Payment Authorization</div>'
+        . '<a href="'.$pdf.'" target="_blank" data-testid="authorization-pdf-link" class="text-xs font-semibold text-brand-600 hover:underline whitespace-nowrap">View PDF</a></div>'
+        . '<div class="px-4 py-3 text-sm">'
+        . ($tp['intro'] !== '' ? '<p class="italic text-slate-700 leading-relaxed" data-testid="authorization-statement">&ldquo;'.h($tp['intro']).'&rdquo;</p>' : '')
+        . ($li !== '' ? '<details class="mt-3"><summary class="cursor-pointer text-xs font-semibold text-slate-500 uppercase tracking-wide" data-testid="authorization-terms-toggle">Terms &amp; Conditions of Service</summary><ol class="mt-2 list-decimal pl-5 space-y-1.5 text-xs text-slate-600 leading-relaxed">'.$li.'</ol></details>' : '')
+        . '<div class="mt-4 pt-3 border-t border-slate-100"><div class="text-[11px] text-slate-400">Signed by</div>'
+        . '<div class="mt-1" data-testid="authorization-signature" style="font-family:PlSig,\'Brush Script MT\',cursive;font-size:30px;color:#1e3a8a;line-height:1.1">'.h($sig).'</div>'
+        . ($at !== '' ? '<div class="text-[11px] text-slate-400 mt-1" data-testid="authorization-signed-at">Electronically signed on '.h($at).'</div>' : '')
+        . '</div></div></div>';
+}
+
+/* PDF of the signed payment authorization for the customer of this order (unguessable order id). */
+function public_authorization_pdf(array $company, array $link): void {
+    $uid = (string)($_GET['order'] ?? '');
+    $st = db()->prepare("SELECT * FROM orders WHERE uid=? AND company_id=? AND link_id=? AND status='paid'");
+    $st->execute([$uid, $company['id'], (int)$link['id']]);
+    $order = $st->fetch();
+    if (!$order) { public_not_found(); return; }
+    order_adopt_signature($order);
+    $doc = authorization_document($company, $order, $link);
+    if (!$doc || !is_file($doc['path'])) { public_not_found(); return; }
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="Payment-Authorization-'.$doc['no'].'.pdf"');
+    header('Content-Length: '.filesize($doc['path']));
+    readfile($doc['path']);
+    exit;
 }
 
 /* Celebration pop-up (static check + amount) shown once per paid order on the

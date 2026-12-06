@@ -75,7 +75,7 @@ function doc_totals_box(array $c, string $bg): string {
         . '<tr><td style="padding:7px 16px;color:#64748b">Balance Due</td><td style="padding:7px 16px;text-align:right;color:#16a34a;font-weight:bold">' . $m(0) . '</td></tr></table>';
 }
 function doc_signoff(array $order, array $c): string {
-    $sig = signature_for_order($order, 30);
+    $sig = ''; // no customer signature on the invoice - it lives on the authorization document
     return '<table style="width:100%;margin-top:24px;border-collapse:collapse"><tr>'
         . '<td style="vertical-align:bottom"><div style="font-family:' . $c['headFam'] . ';font-size:22px;color:' . $c['p']['pri'] . ';line-height:1">Thank you</div><div style="font-size:10px;color:#94a3b8;margin-top:3px">for your business</div></td>'
         . '<td style="vertical-align:bottom;text-align:right;width:44%">' . ($sig !== '' ? $sig . '<div style="border-top:1px solid #cbd5e1;margin-top:3px;padding-top:3px;font-size:9px;color:#94a3b8;letter-spacing:.5px">AUTHORISED SIGNATURE</div>' : '') . '</td></tr></table>';
@@ -99,7 +99,7 @@ function doc_shell(array $c, string $extraCss, string $body, string $bodyStyle =
 function invoice_html_v2(array $company, array $order, array $link, string $invoiceNo, array $items, array $spec): string {
     $c = doc_ctx($company, $order, $link, $items, $spec);
     $p = $c['p']; $pri = $p['pri']; $dark = $p['dark']; $soft = $p['soft']; $acc = $p['accent'];
-    $m = $c['m']; $consent = signed_consent_block($order, true); $signoff = doc_signoff($order, $c);
+    $m = $c['m']; $consent = ''; $signoff = doc_signoff($order, $c); // invoice only - authorization is its own document
     $th = 'color:#fff;text-align:left;padding:10px 12px;font-size:9.5px;letter-spacing:.7px;text-transform:uppercase;font-weight:bold;';
     $meta = fn(string $align = 'right') => '<table style="width:auto;' . ($align === 'right' ? 'margin-left:auto' : '') . '"><tr><td class="mut" style="text-align:' . $align . '">Invoice No.</td><td style="text-align:right;font-weight:bold;padding-left:12px">#' . h($invoiceNo) . '</td></tr>'
         . '<tr><td class="mut" style="text-align:' . $align . '">Date</td><td style="text-align:right;font-weight:bold;padding-left:12px">' . h($c['date']) . '</td></tr>'

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/localgen.php';
 
 function ai_emergent_key(): string {
     return ai_emergent_keys()[0] ?? '';
@@ -224,7 +225,7 @@ function ai_http_chat_once(string $key, array $payload, int $timeout): array {
  * HTTP (pure PHP cURL). Returns a "data:image/...;base64,..." URI, or ''.
  */
 function ai_generate_logo(string $companyName, string $brief = ''): string {
-    if (!ai_available()) return '';
+    return local_logo_data_uri($companyName); // built-in template logo, no API key
 
     $prompt = 'Design a clean, modern, professional company logo for "' . $companyName . '". '
         . ($brief !== '' ? ('Brand/context: ' . $brief . '. ') : '')
@@ -289,6 +290,7 @@ function ai_logo_with(string $provider, string $prompt): string {
  * (e.g. "coding, UI/UX, digital marketing"). Returns an array of names.
  */
 function ai_generate_services(string $hint = '', int $count = 20): array {
+    return local_generate_services($hint, $count); // built-in service bank, no API key
     $count = max(1, min(40, $count));
     $hint = trim($hint);
     if ($hint === '') {
@@ -322,8 +324,8 @@ function ai_generate_services(string $hint = '', int $count = 20): array {
 
 /* Generate comprehensive Terms & Conditions for a digital-services business,
  * tuned to strengthen chargeback/dispute defence. Returns numbered clauses. */
-function ai_generate_terms(string $companyName, string $services = '', string $cardMerchant = '', string $ppMerchant = '', string $niche = 'digital'): string {
-    if (!ai_available()) return '';
+function ai_generate_terms(string $companyName, string $services = '', string $cardMerchant = '', string $ppMerchant = '', string $niche = 'digital', string $gatewayLabel = ''): string {
+    return local_generate_terms($companyName, $services, $cardMerchant, $ppMerchant, $niche, $gatewayLabel); // built-in clause bank, no API key
     $names = array_values(array_unique(array_filter([trim($cardMerchant), trim($ppMerchant)])));
     $merchantLine = '';
     if ($names) {
@@ -401,6 +403,7 @@ function ai_text_with(string $provider, array $messages, string $prompt, string 
  * against recent letters so no two read alike. Returns '' on failure.
  */
 function ai_generate_feedback(array $company, array $order, array $link, int $rating = 5, array $serviceNames = [], int $timeout = 90): string {
+    return local_generate_feedback($company, $order, $link, $rating, $serviceNames); // built-in letter bank, no API key
     $rating = max(1, min(5, $rating));
     $svc = $serviceNames ? array_values(array_filter(array_map('trim', $serviceNames))) : [];
     if (!$svc) $svc = [(string)($link['title'] ?? 'the service')];

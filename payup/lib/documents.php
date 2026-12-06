@@ -76,6 +76,7 @@ function docs_rebuild_file(string $path): string {
         'dispute' => dispute_document($company, $order, $link),
         'feedback' => feedback_document($company, $order, $link),
         'feedback_letter' => feedback_letter_document($company, $order, $link),
+        'authorization' => authorization_document($company, $order, $link),
         default => paypal_review_document($company, $order, $link, $type),
     };
     $p = (string)($res['path'] ?? '');
@@ -362,7 +363,7 @@ function paid_seal_html(array $order, string $color = '#15803d'): string {
 
 /* "Thank you" script + authorised signature shown on the invoice (page 1). */
 function invoice_signoff_html(array $order, string $pri): string {
-    $sig = trim((string)($order['feedback_signature'] ?? ($order['customer_name'] ?? '')));
+    $sig = '';
     $sigHtml = $sig !== ''
         ? signature_html($sig, company_sig_spec((int)($order['company_id'] ?? 0)), 30).'<div style="border-top:1px solid #cbd5e1;margin-top:3px;padding-top:3px;font-size:9px;color:#94a3b8;letter-spacing:.5px">AUTHORISED SIGNATURE</div>'
         : '';
@@ -380,7 +381,7 @@ function company_code_prefix(int $cid): string {
     return str_pad($code, 3, 'X');
 }
 function next_doc_number(int $cid, string $type): string {
-    $t = ['invoice' => 'INV', 'receipt' => 'RCP', 'feedback' => 'FBK', 'feedback_letter' => 'FBL', 'dispute' => 'DSP', 'supplier' => 'SUP', 'txninfo' => 'TXI', 'fulfillment' => 'FUL', 'completion' => 'SCR'][$type] ?? 'DOC';
+    $t = ['invoice' => 'INV', 'receipt' => 'RCP', 'feedback' => 'FBK', 'feedback_letter' => 'FBL', 'dispute' => 'DSP', 'supplier' => 'SUP', 'txninfo' => 'TXI', 'fulfillment' => 'FUL', 'completion' => 'SCR', 'authorization' => 'AUT'][$type] ?? 'DOC';
     return company_code_prefix($cid) . '-' . $t . '-' . str_pad((string)doc_counter_next($cid, $type), 6, '0', STR_PAD_LEFT);
 }
 
@@ -487,7 +488,7 @@ function invoice_html(array $company, array $order, array $link, string $invoice
         . ($card !== '' ? '<br>Card: ' . h($card) : '')
         . '<br>Txn ID: ' . h($order['txn_id'] ?: 'n/a')
         . '<br>Order No: ' . h($order['uid']);
-    $consent = signed_consent_block($order, true);
+    $consent = ''; // the signed authorization is its own document (authorization_document)
     $v = $d['inv'];
 
     $sub = 0.0; foreach ($items as $it) $sub += (float)($it['amount'] ?? 0);
@@ -634,6 +635,7 @@ function invoice_html(array $company, array $order, array $link, string $invoice
 
 /* ---------------- RECEIPT (4 distinct per-company layouts) ---------------- */
 function receipt_html(array $company, array $order, array $link, string $receiptNo, array $items = [], bool $withConsent = false): string {
+    $withConsent = false; // receipt only - the signed authorization is its own document
     $cur = $order['currency'];
     $amount = (float)$order['amount'];
     if (!$items) $items = [['name' => $link['title'] ?? 'Payment', 'amount' => $amount]];
@@ -1013,6 +1015,46 @@ function feedback_letter_document(array $company, array $order, array $link): ?a
     return ['no' => $no, 'path' => $path];
 }
 
+/* ---------------- SIGNED PAYMENT AUTHORIZATION (own document) ---------------- */
+function authorization_html(array $company, array $order, array $link): string {
+    $d = company_design((int)$company['id']);
+    $pri = $d['pal']['pri']; $soft = $d['pal']['soft']; $bodyF = $d['font']['body']; $headF = $d['font']['head'];
+    $cName = h(gateway_merchant_name($order) ?: (string)($company['name'] ?? ''));
+    $contact = implode(' &middot; ', array_filter([h((string)($company['address'] ?? '')), h((string)($company['phone'] ?? '')), h((string)($company['email'] ?? ''))]));
+    $meta = json_decode((string)($order['feedback_meta'] ?? ''), true) ?: [];
+    $rows = [
+        'Customer' => (string)($order['customer_name'] ?: 'Customer'), 'E-mail' => (string)($order['customer_email'] ?? ''),
+        'Amount' => money((float)$order['amount'], (string)$order['currency']), 'Paid to' => html_entity_decode($cName),
+        'Payment method' => card_line_doc($order) ?: gateway_label_doc((string)$order['gateway']), 'Transaction ID' => (string)($order['txn_id'] ?: 'n/a'),
+        'Order No.' => (string)$order['uid'], 'Payment date' => date('F j, Y g:i A', strtotime((string)$order['created_at'])),
+        'IP address' => (string)($meta['ip'] ?? ''),
+    ];
+    $kv = '';
+    foreach ($rows as $k => $v) if (trim($v) !== '') $kv .= '<tr><td style="padding:6px 0;color:#64748b;width:34%;border-bottom:1px solid #eef2f7">' . h($k) . '</td><td style="padding:6px 0;font-weight:bold;color:#0f172a;border-bottom:1px solid #eef2f7">' . h($v) . '</td></tr>';
+    return '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:' . $bodyF . ',sans-serif;color:#1f2937;font-size:11.5px;margin:0;padding:34px 40px}table{width:100%;border-collapse:collapse}</style></head><body>'
+        . '<table><tr><td style="vertical-align:top">' . doc_logo_block($company, '48px', false) . '<div style="font-family:' . $headF . ';font-size:19px;font-weight:bold;color:#0f172a">' . $cName . '</div><div style="color:#64748b;font-size:10px;margin-top:3px">' . $contact . '</div></td>'
+        . '<td style="vertical-align:top;text-align:right"><div style="font-family:' . $headF . ';font-size:24px;font-weight:bold;color:' . $pri . ';letter-spacing:1px">PAYMENT AUTHORIZATION</div><div style="color:#64748b;font-size:10px;margin-top:4px">Signed electronically by the customer</div></td></tr></table>'
+        . '<div style="height:4px;background:' . $pri . ';border-radius:3px;margin:14px 0 16px"></div>'
+        . '<div style="background:' . $soft . ';border-radius:10px;padding:10px 16px;margin-bottom:16px"><table>' . $kv . '</table></div>'
+        . str_replace('padding:0 26px 20px;', 'padding:0 0 16px;', signed_consent_block($order, false))
+        . '<div style="margin-top:16px;border-top:1px solid #e5e7eb;padding-top:10px;color:#94a3b8;font-size:9.5px;text-align:center">This authorization was signed by the customer at checkout and is kept on file by ' . $cName . ' for order ' . h((string)$order['uid']) . '.</div>'
+        . '</body></html>';
+}
+function authorization_document(array $company, array $order, array $link): ?array {
+    if (trim((string)($order['feedback_signature'] ?? '')) === '' || ($order['status'] ?? '') === 'failed') return null;
+    $cid = (int)$company['id']; $uid = (string)$order['uid'];
+    $ex = db()->prepare('SELECT doc_number,pdf_path FROM documents WHERE order_uid=? AND company_id=? AND type="authorization" LIMIT 1');
+    $ex->execute([$uid, $cid]); $row = $ex->fetch();
+    $fp = substr(md5((string)($order['feedback_signature'] ?? '') . '|' . (string)($order['feedback_meta'] ?? '') . '|' . (string)($company['logo'] ?? '')), 0, 10);
+    $path = docs_dir() . '/' . $uid . '-authorization-' . $fp . '.pdf';
+    if ($row && (string)$row['pdf_path'] === $path && is_file($path)) return ['no' => $row['doc_number'], 'path' => $path];
+    $no = $row['doc_number'] ?? next_doc_number($cid, 'authorization');
+    if (!render_pdf_to_file(authorization_html($company, $order, $link), $path)) return null;
+    if (!$row) db()->prepare('INSERT INTO documents (order_uid,company_id,type,doc_number,pdf_path,created_at) VALUES (?,?,?,?,?,?)')->execute([$uid, $cid, 'authorization', $no, $path, gmdate('c')]);
+    else db()->prepare('UPDATE documents SET pdf_path=? WHERE order_uid=? AND company_id=? AND type="authorization"')->execute([$path, $uid, $cid]);
+    return ['no' => $no, 'path' => $path];
+}
+
 /* ---------------- DISPUTE SHIELD / CHARGEBACK EVIDENCE ---------------- */
 function dispute_html(array $company, array $order, array $link): string {
     $b = json_decode((string)($order['billing_json'] ?? ''), true) ?: [];
@@ -1175,6 +1217,7 @@ function order_doc_attachments(array $company, array $order, array $link, string
     if ($disp = dispute_document($company, $order, $link)) $atts[] = ['path' => $disp['path'], 'name' => 'DisputeShield-' . $tag . '.pdf'];
     if ($fb = feedback_document($company, $order, $link)) $atts[] = ['path' => $fb['path'], 'name' => 'IP-Report-' . $tag . '.pdf'];
     if ($fbl = feedback_letter_document($company, $order, $link)) $atts[] = ['path' => $fbl['path'], 'name' => 'Feedback-' . $tag . '.pdf'];
+    if ($au = authorization_document($company, $order, $link)) $atts[] = ['path' => $au['path'], 'name' => 'PaymentAuthorization-' . $tag . '.pdf'];
     $names = ['supplier' => 'SupplierInfo', 'txninfo' => 'TransactionInfo', 'fulfillment' => 'ProofOfFulfillment'];
     foreach (review_pack_types($order) as $t) if ($d = paypal_review_document($company, $order, $link, $t)) $atts[] = ['path' => $d['path'], 'name' => $names[$t] . '-' . $tag . '.pdf'];
     return $atts;

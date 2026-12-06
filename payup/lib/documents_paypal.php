@@ -544,7 +544,8 @@ function ppdoc_render(array $company, array $order, array $doc): string {
             $body = $head . ($facts ? ppdoc_facts_table($facts) : '') . '<div style="height:10px"></div>' . $intro . $secs . '<div class="decl">' . ppdoc_decl_body($company, $declText, $seal) . '</div><div class="foot">' . $footTxt . '</div>';
             break;
         case 'swiss':
-            $head = '<table><tr><td><span class="sq"></span><span class="brand hd">' . $name . '</span></td><td class="meta">No. ' . $no . '<br>' . $prepared . ($badge !== '' ? '<br><span class="badge">' . $badge . '</span>' : '') . '</td></tr></table><div class="rule"></div><div class="title hd">' . $title . '</div><div class="kicker">' . $kicker . '</div><div class="muted" style="margin-top:8px">' . str_replace('<br>', ' &middot; ', $contact) . '</div>' . ($facts ? ppdoc_facts_table($facts) : '');
+            $lg = $logo('max-height:40px;max-width:150px;display:block;margin-bottom:6px;');
+            $head = '<table><tr><td>' . ($lg !== '' ? $lg : '<span class="sq"></span>') . '<span class="brand hd">' . $name . '</span></td><td class="meta">No. ' . $no . '<br>' . $prepared . ($badge !== '' ? '<br><span class="badge">' . $badge . '</span>' : '') . '</td></tr></table><div class="rule"></div><div class="title hd">' . $title . '</div><div class="kicker">' . $kicker . '</div><div class="muted" style="margin-top:8px">' . str_replace('<br>', ' &middot; ', $contact) . '</div>' . ($facts ? ppdoc_facts_table($facts) : '');
             $body = $head . '<div style="height:12px"></div>' . $intro . $secs . '<div class="decl">' . ppdoc_decl_body($company, $declText) . '</div><div class="foot">' . $footTxt . '</div>';
             break;
         case 'editorial':

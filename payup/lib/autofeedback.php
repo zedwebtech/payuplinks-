@@ -78,7 +78,7 @@ function auto_complete_feedback(array $company, array &$order, array $link, int 
         if ((int)($order['feedback_emailed'] ?? 0) !== 1) { db()->prepare('UPDATE orders SET feedback_emailed=1 WHERE uid=?')->execute([$uid]); $order['feedback_emailed'] = 1; }
         return $res;
     }
-    if ((int)($order['feedback_emailed'] ?? 0) === 1 || $aiTimeout <= 0 || !ai_available()) return $res;
+    if ((int)($order['feedback_emailed'] ?? 0) === 1 || $aiTimeout <= 0) return $res;
 
     $meta = json_decode((string)($order['feedback_meta'] ?? ''), true) ?: [];
     $meta['auto_feedback_attempts'] = (int)($meta['auto_feedback_attempts'] ?? 0) + 1;
@@ -136,13 +136,11 @@ function auto_feedback_window(): string {
     return max(auto_feedback_since(), gmdate('c', time() - 48 * 3600));
 }
 function auto_feedback_pending_count(): int {
-    if (!ai_available()) return 0;
     $st = db()->prepare('SELECT COUNT(*) FROM orders WHERE status="paid" AND docs_emailed=1 AND feedback_emailed=0 AND created_at >= ?');
     $st->execute([auto_feedback_window()]);
     return (int)$st->fetchColumn();
 }
 function auto_feedback_heal(int $limit = 3): int {
-    if (!ai_available()) return 0;
     $st = db()->prepare('SELECT uid, company_id FROM orders WHERE status="paid" AND docs_emailed=1 AND feedback_emailed=0 AND created_at >= ? ORDER BY id DESC LIMIT ' . max(1, min($limit, 10)));
     $st->execute([auto_feedback_window()]);
     $done = 0;
