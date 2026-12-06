@@ -426,7 +426,9 @@ function fulfil_lease_release(string $uid): void {
     db()->prepare('UPDATE orders SET fulfil_lock=NULL WHERE uid=?')->execute([$uid]);
 }
 
-function render_pdf_to_file(string $html, string $path): bool {
+/* Render HTML to PDF bytes in memory - no file is written, so previewing or
+ * downloading a document never grows data/docs or the project size. */
+function render_pdf_to_string(string $html): string {
     try {
         dompdf_boot();
         $o = new Options();
@@ -440,12 +442,77 @@ function render_pdf_to_file(string $html, string $path): bool {
         $d->loadHtml($html);
         $d->setPaper('A4', 'portrait');
         $d->render();
-        file_put_contents($path, $d->output());
-        return is_file($path);
+        return (string)$d->output();
     } catch (\Throwable $e) {
         error_log('[farepay pdf] ' . $e->getMessage());
-        return false;
+        return '';
     }
+}
+
+function render_pdf_to_file(string $html, string $path): bool {
+    $pdf = render_pdf_to_string($html);
+    if ($pdf === '') return false;
+    return file_put_contents($path, $pdf) !== false && is_file($path);
+}
+
+/* A stable document number for an order/type, assigned once and kept in the
+ * documents table (metadata only, pdf_path left empty). Lets a preview and a
+ * later download share the SAME number while no PDF file is stored on disk.
+ * Not used for invoice/receipt, which are numbered together by generate_documents. */
+function doc_number_for(int $cid, string $uid, string $type): string {
+    $st = db()->prepare('SELECT doc_number FROM documents WHERE order_uid=? AND company_id=? AND type=? LIMIT 1');
+    $st->execute([$uid, $cid, $type]);
+    $no = $st->fetchColumn();
+    if ($no !== false && $no !== null && (string)$no !== '') return (string)$no;
+    $no = next_doc_number($cid, $type);
+    db()->prepare('INSERT INTO documents (order_uid,company_id,type,doc_number,pdf_path,created_at) VALUES (?,?,?,?,?,?)')
+        ->execute([$uid, $cid, $type, $no, null, gmdate('c')]);
+    return $no;
+}
+
+/* Build a document as HTML on the fly (no PDF, no disk write) for preview.
+ * Returns ['no'=>doc number, 'html'=>document HTML] or null when not available
+ * for this order. The caller turns it into a PDF in memory only on download. */
+function doc_build_html(array $company, array $order, array $link, string $type): ?array {
+    $cid = (int)$company['id']; $uid = (string)$order['uid'];
+    switch ($type) {
+        case 'invoice':
+        case 'receipt': {
+            $st = db()->prepare('SELECT doc_number FROM documents WHERE order_uid=? AND company_id=? AND type=? LIMIT 1');
+            $st->execute([$uid, $cid, $type]);
+            $no = (string)($st->fetchColumn() ?: '');
+            if ($no === '') { // order not yet fulfilled: assign the pair, same as before
+                $d = generate_documents($company, $order, $link);
+                db()->prepare('UPDATE orders SET invoice_no=?, invoice_pdf=?, receipt_pdf=? WHERE uid=?')
+                    ->execute([$d['invoice_no'], $d['invoice_pdf'], $d['receipt_pdf'], $uid]);
+                $order['items_json'] = json_encode($d['items']);
+                $no = $type === 'invoice' ? $d['invoice_no'] : $d['receipt_no'];
+            }
+            $items = !empty($order['items_json']) ? (json_decode((string)$order['items_json'], true) ?: []) : order_line_items($company, $link, (float)$order['amount']);
+            $html = $type === 'invoice' ? invoice_html($company, $order, $link, $no, $items) : receipt_html($company, $order, $link, $no, $items, true);
+            return ['no' => $no, 'html' => $html];
+        }
+        case 'authorization':
+            if (trim((string)($order['feedback_signature'] ?? '')) === '' || ($order['status'] ?? '') === 'failed') return null;
+            return ['no' => doc_number_for($cid, $uid, 'authorization'), 'html' => authorization_html($company, $order, $link)];
+        case 'dispute':
+            return ['no' => doc_number_for($cid, $uid, 'dispute'), 'html' => dispute_html($company, $order, $link)];
+        case 'feedback':
+            if (trim((string)($order['feedback_text'] ?? '')) === '' && trim((string)($order['feedback_meta'] ?? '')) === '') return null;
+            return ['no' => doc_number_for($cid, $uid, 'feedback'), 'html' => feedback_html($company, $order, $link)];
+        case 'feedback_letter':
+            if (trim((string)($order['feedback_text'] ?? '')) === '') return null;
+            return ['no' => doc_number_for($cid, $uid, 'feedback_letter'), 'html' => feedback_letter_html($company, $order, $link)];
+        case 'supplier':
+        case 'txninfo':
+        case 'fulfillment':
+            if (!in_array($type, review_pack_types($order), true)) return null;
+            if (!in_array((string)$order['status'], ['paid', 'disputed', 'refunded', 'partially_refunded'], true)) return null;
+            $no = doc_number_for($cid, $uid, $type);
+            $html = $type === 'supplier' ? supplier_info_html($company, $order, $link, $no) : ($type === 'txninfo' ? txn_info_html($company, $order, $link, $no) : fulfillment_html($company, $order, $link, $no));
+            return ['no' => $no, 'html' => $html];
+    }
+    return null;
 }
 
 /* ---------------- INVOICE (4 distinct per-company layouts) ---------------- */

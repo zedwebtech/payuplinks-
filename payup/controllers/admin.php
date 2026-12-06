@@ -3478,63 +3478,35 @@ function admin_apikeys_test(): void {
 /* ---------------- Document (invoice / receipt) PDF download ---------------- */
 function admin_doc_download(array $company, string $uid, string $type): void {
     $type = in_array($type, ['invoice','receipt','authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true) ? $type : 'receipt';
-    $path = ''; $docNo = '';
-    if (in_array($type, ['authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true)) {
-        $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
-        $os->execute([$uid, $company['id']]);
-        $order = $os->fetch();
-        if (!$order) { http_response_code(404); echo 'Order not found'; return; }
-        $ls = db()->prepare('SELECT * FROM payment_links WHERE id=?');
-        $ls->execute([(int)$order['link_id']]);
-        $link = $ls->fetch() ?: ['title' => 'Payment', 'currency' => $order['currency']];
-        if ($type === 'dispute') $fb = dispute_document($company, $order, $link);
-        elseif (in_array($type, ['supplier', 'txninfo', 'fulfillment'], true)) $fb = paypal_review_document($company, $order, $link, $type);
-        elseif ($type === 'feedback_letter') $fb = feedback_letter_document($company, $order, $link);
-        elseif ($type === 'authorization') { order_adopt_signature($order); $fb = authorization_document($company, $order, $link); }
-        else $fb = feedback_document($company, $order, $link);
-        if (!$fb) { http_response_code(404); echo 'No document for this order'; return; }
-        $path = $fb['path']; $docNo = $fb['no'];
-    } else {
-        $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
-        $os->execute([$uid, $company['id']]);
-        $order = $os->fetch();
-        if (!$order) { http_response_code(404); echo 'Order not found'; return; }
-        $ls = db()->prepare('SELECT * FROM payment_links WHERE id=?');
-        $ls->execute([(int)$order['link_id']]);
-        $link = $ls->fetch() ?: ['title' => 'Payment', 'description' => '', 'currency' => $order['currency']];
+    $cid = (int)$company['id'];
+    $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
+    $os->execute([$uid, $cid]);
+    $order = $os->fetch();
+    if (!$order) { http_response_code(404); echo 'Order not found'; return; }
+    $ls = db()->prepare('SELECT * FROM payment_links WHERE id=?');
+    $ls->execute([(int)$order['link_id']]);
+    $link = $ls->fetch() ?: ['title' => 'Payment', 'description' => '', 'currency' => $order['currency']];
 
-        $stmt = db()->prepare('SELECT * FROM documents WHERE order_uid=? AND company_id=? AND type=? LIMIT 1');
-        $stmt->execute([$uid, $company['id'], $type]);
-        $doc = $stmt->fetch();
-        if (!$doc) {
-            // No document row yet -> generate invoice + receipt for this order.
-            $d = generate_documents($company, $order, $link);
-            $path = ($type === 'invoice') ? $d['invoice_pdf'] : $d['receipt_pdf'];
-            $docNo = ($type === 'invoice') ? $d['invoice_no'] : $d['receipt_no'];
-        } else {
-            $path = (string)$doc['pdf_path']; $docNo = (string)$doc['doc_number'];
-            if ($path === '' || !is_file($path)) {
-                // Stored paths are host-specific: look for the same file in this host's docs folder,
-                // otherwise re-render in place with the same number.
-                $path = docs_dir().'/'.($path !== '' ? basename($path) : $uid.'-'.$type.'.pdf');
-                if (!is_file($path)) {
-                    $items = !empty($order['items_json']) ? (json_decode((string)$order['items_json'], true) ?: []) : order_line_items($company, $link, (float)$order['amount']);
-                    $html = ($type === 'invoice')
-                        ? invoice_html($company, $order, $link, $docNo, $items)
-                        : receipt_html($company, $order, $link, $docNo, $items, true);
-                    render_pdf_to_file($html, $path);
-                }
-                db()->prepare('UPDATE documents SET pdf_path=? WHERE order_uid=? AND company_id=? AND type=?')
-                    ->execute([$path, $uid, $company['id'], $type]);
-            }
-        }
-        if ($path === '' || !is_file($path)) { http_response_code(500); echo 'Could not generate document'; return; }
+    if ($type === 'authorization') order_adopt_signature($order);
+    $built = doc_build_html($company, $order, $link, $type);
+    if (!$built) { http_response_code(404); echo 'No document for this order'; return; }
+    $docNo = (string)$built['no']; $html = (string)$built['html'];
+
+    // Preview (default): render the document as a web page. No PDF is created and
+    // nothing is written to disk, so the project size never grows from documents.
+    if (empty($_GET['dl'])) {
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        echo $html;
+        return;
     }
+    // Download: build the PDF in memory and stream it - still never saved to disk.
+    $pdf = render_pdf_to_string($html);
+    if ($pdf === '') { http_response_code(500); echo 'Could not generate document'; return; }
     header('Content-Type: application/pdf');
-    $dispo = !empty($_GET['dl']) ? 'attachment' : 'inline';
-    header('Content-Disposition: '.$dispo.'; filename="'.$docNo.'.pdf"');
-    header('Content-Length: '.filesize($path));
-    readfile($path);
+    header('Content-Disposition: attachment; filename="'.$docNo.'.pdf"');
+    header('Content-Length: '.strlen($pdf));
+    echo $pdf;
     exit;
 }
 

@@ -12,7 +12,18 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Proof of Supplier / Txn Info / Fulfillment: logo added to the Swiss Grid design (was missing)
 - lib/localgen.php: offline logo (GD, 48 palettes x 14 shapes x fonts x 3 layouts, no repeats), services bank (24 categories + topic templates), gateway terms clause bank (company + gateway name), feedback letter bank; ai.php generators now use these (no API key)
 - Tested: test_reports/iteration_1.json (all pass); fixed keyword matching, low-rating openings, terms repeat tracking
+## Iteration 3 (2026-12-06)
+- Customer success page now shows ONLY the payment-successful state; removed the on-page "Signed Payment Authorization" section/PDF link. Server still records the signature for admin. Public `/authorization` route now returns 404 (admin-only).
+- Documents are now PREVIEW-FIRST to stop project/disk growth:
+  - lib/documents.php: `render_pdf_to_string()` (in-memory PDF, no file), `doc_build_html()` (HTML of any doc type, applies the same availability guards + stable doc number via `doc_number_for()`), `render_pdf_to_file()` refactored to reuse the string renderer.
+  - admin_doc_download(): default (no `?dl`) renders the document as an HTML page (no PDF, no disk write); `?dl=1` streams a PDF built in memory (never saved). UI already labelled these "Preview" vs "Download PDF".
+  - Email attachments still build PDFs (needed for sending); those are pruned after 24h as before.
+- DB housekeeping: cleared finance_cache (rebuildable), VACUUM; zip excludes data/docs, data/cache, WAL/SHM, old inner zip.
+- Delivered zip (full DB preserved, integrity ok, 1846 orders): /app/payup/dl/payup-links-updated-20261206-112441.zip (~8.6MB)
 ## Notes
 - PHP install and payup.conf live outside /app; a pod restart may need them reinstalled and frontend stopped again
+- Admin user exists (username `admin`); password unknown (hashed) - not reset.
+- DB bulk is real data (orders.raw ~12MB, pp_direct, mail_queue sent history ~3.5MB); won't shrink further without deleting data.
 ## Backlog
 - Any fixes/changes only on user request
+- Fabricated feedback email-thread "evidence" for PayPal: declined (misrepresents customer communication).
