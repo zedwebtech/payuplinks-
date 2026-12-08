@@ -178,12 +178,16 @@ function feedback_request_email_html(array $company, string $greeting, string $i
         . '</div></body></html>';
 }
 
-/* Send (or re-send) a real feedback-request email from the company mailbox. */
-function feedback_request_send(array $company, array $order): array {
+/* Send (or re-send) a real feedback-request email from the company mailbox.
+ * $emailOverride (admin only) lets the sender correct the customer's address
+ * before sending - the order and the feedback record are updated to match. */
+function feedback_request_send(array $company, array $order, string $emailOverride = ''): array {
     feedback_table_ensure();
     $cid = (int)$company['id']; $uid = (string)$order['uid'];
     if ((string)($order['status'] ?? '') !== 'paid') return ['ok' => false, 'error' => 'Feedback can only be requested for a completed payment.'];
-    $to = trim((string)($order['customer_email'] ?? ''));
+    $override = trim($emailOverride);
+    if ($override !== '' && !filter_var($override, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'That email address is not valid.'];
+    $to = $override !== '' ? $override : trim((string)($order['customer_email'] ?? ''));
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'This customer has no valid email address on file.'];
     if (!smtp_configured()) return ['ok' => false, 'error' => 'Email sending (SMTP) is not configured for this account.'];
 
@@ -200,14 +204,19 @@ function feedback_request_send(array $company, array $order): array {
     $r = feedback_mail_send_direct($company, $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $replyTo, $copy);
     if (!$r['ok']) return $r;
 
+    // Only after a successful send: correct the order's address so the fix sticks and the reply matches.
+    if ($override !== '' && strcasecmp($to, trim((string)($order['customer_email'] ?? ''))) !== 0) {
+        db()->prepare('UPDATE orders SET customer_email=? WHERE uid=? AND company_id=?')->execute([$to, $uid, $cid]);
+    }
+
     $now = gmdate('c');
     if ($row) {
-        db()->prepare('UPDATE feedback_requests SET sent_at=? WHERE id=?')->execute([$now, (int)$row['id']]);
+        db()->prepare('UPDATE feedback_requests SET sent_at=?, customer_email=? WHERE id=?')->execute([$now, $to, (int)$row['id']]);
     } else {
         db()->prepare('INSERT INTO feedback_requests (company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
             ->execute([$cid, $uid, $built['token'], $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $built['text'], $now, $now]);
     }
-    return ['ok' => true, 'resent' => (bool)$row];
+    return ['ok' => true, 'resent' => (bool)$row, 'to' => $to];
 }
 
 /* PHPMailer send with a per-company Reply-To (the mailbox we scan) and a BCC

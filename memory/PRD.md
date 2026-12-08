@@ -67,6 +67,12 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Verified via QA admin + QA staff (company 537, prefix 10) + seeded replied/awaiting fixtures: admin dropdown opens with 4 timeline steps; payment-link thread collapsed (timeline hidden until click); staff shows masked "bl***********@gmail.com", 4-step timeline, "Reply received". All fixtures (QA admin, QA staff, feedback rows) REMOVED after testing - admins=[admin], staff_users=0, feedback_requests=0.
 - NOTE: delivered zip predates iterations 8-10 - rebuild before next domain upload.
 
+## Iteration 11 (2026-12-08)
+- Feedback box now turns GREEN once the customer's genuine reply is captured (admin feedback_card_html + staff staff_feedback_request_html): green border/background, "✅ Customer Feedback (Email) · reply received" header, solid-green "✓ Reply received" pill, and the thread auto-opens (open by default) so the reply is visible. data-replied="1" set for testing. Staff green box keeps the email MASKED.
+- Admin can now EDIT the recipient email before sending: a "✎ Edit email address & send" dropdown reveals an email input (prefilled with the current address) + "Update & send". Posts email= to admin_feedback_send -> feedback_request_send($company,$order,$override). The order's customer_email is corrected ONLY after a successful send (SMTP failure leaves it unchanged); the feedback_requests row stores the actual recipient so replies still match. Redirect goes to the corrected customer page. Staff do NOT get edit (email stays masked for them).
+- Verified via QA admin+staff + seeded replied fixture: admin & staff boxes render green on reply with masked staff email (no leak); edit dropdown prefilled with current email and "Update & send" present on a fresh order; order emails unchanged after UI checks. Fixtures removed (admins=[admin], staff_users=0, feedback_requests=0).
+- NOTE: delivered zip predates iterations 8-11 - rebuild before next domain upload.
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
