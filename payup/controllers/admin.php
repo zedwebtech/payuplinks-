@@ -842,25 +842,52 @@ function gw_pill(string $label, bool $on): string {
 
 /* Dashboard tab on /admin: KPI cards, charts and a per-company revenue table. */
 function admin_sources_breakdown(): void {
-    $mNow = date('Y-m');
+    // Date range filter
+    $range = (string)($_GET['range'] ?? 'all');
+    $from = null; $to = null;
+    $today = date('Y-m-d');
+    switch ($range) {
+        case 'this_month': $from = date('Y-m-01'); $to = date('Y-m-t'); break;
+        case '2m': $from = date('Y-m-d', strtotime('-2 months')); $to = $today; break;
+        case '3m': $from = date('Y-m-d', strtotime('-3 months')); $to = $today; break;
+        case '6m': $from = date('Y-m-d', strtotime('-6 months')); $to = $today; break;
+        case '12m': $from = date('Y-m-d', strtotime('-12 months')); $to = $today; break;
+        case 'last_year': $ly = (int)date('Y') - 1; $from = $ly . '-01-01'; $to = $ly . '-12-31'; break;
+        case 'custom':
+            $cf = (string)($_GET['from'] ?? ''); $ct = (string)($_GET['to'] ?? '');
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $cf)) $from = $cf;
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ct)) $to = $ct;
+            if (!$from && !$to) $range = 'all';
+            break;
+        case 'all': default: $range = 'all'; break;
+    }
+    $cond = function (string $col) use ($from, $to) {
+        $c = ''; $p = [];
+        if ($from) { $c .= " AND substr($col,1,10) >= ?"; $p[] = $from; }
+        if ($to)   { $c .= " AND substr($col,1,10) <= ?"; $p[] = $to; }
+        return [$c, $p];
+    };
+    [$oc, $op] = $cond('created_at');
+    [$dc, $dp] = $cond('paid_at');
+
     // Portal (orders) per company
     $portal = [];
-    foreach (db()->query("SELECT company_id,
+    $ps = db()->prepare("SELECT company_id,
             COUNT(DISTINCT CASE WHEN status IN ('paid','disputed','refunded','partially_refunded') AND customer_email<>'' THEN LOWER(customer_email) END) cust,
             SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_n,
             COALESCE(SUM(CASE WHEN status IN ('paid','disputed','refunded','partially_refunded') THEN amount - COALESCE(fee_amount,0) ELSE 0 END),0) rev
-        FROM orders GROUP BY company_id")->fetchAll() as $r) {
-        $portal[(int)$r['company_id']] = $r;
-    }
+        FROM orders WHERE 1=1" . $oc . " GROUP BY company_id");
+    $ps->execute($op);
+    foreach ($ps->fetchAll() as $r) { $portal[(int)$r['company_id']] = $r; }
     // PayPal direct (pp_direct) per company
     $direct = [];
-    foreach (db()->query("SELECT company_id,
+    $ds = db()->prepare("SELECT company_id,
             COUNT(DISTINCT CASE WHEN status NOT IN ('pending','denied','reversed') AND payer_email<>'' THEN LOWER(payer_email) END) cust,
             SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN 1 ELSE 0 END) paid_n,
             COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) rev
-        FROM pp_direct WHERE hidden=0 GROUP BY company_id")->fetchAll() as $r) {
-        $direct[(int)$r['company_id']] = $r;
-    }
+        FROM pp_direct WHERE hidden=0" . $dc . " GROUP BY company_id");
+    $ds->execute($dp);
+    foreach ($ds->fetchAll() as $r) { $direct[(int)$r['company_id']] = $r; }
     $companies = db()->query("SELECT id, name, enabled FROM companies ORDER BY name")->fetchAll();
 
     layout_head('Revenue by source'); admin_topbar();
@@ -869,6 +896,24 @@ function admin_sources_breakdown(): void {
     echo '<div class="mb-6"><a href="/admin" class="text-sm text-slate-500 hover:text-slate-800">&larr; Dashboard</a>';
     echo '<h1 class="text-2xl font-extrabold text-slate-800 mt-1" data-testid="sources-heading">Customers &amp; revenue by company</h1>';
     echo '<p class="text-sm text-slate-500 mt-1">Portal customers and PayPal Direct customers for every company, with each source\'s revenue and the combined total.</p></div>';
+
+    // Date-range filter
+    $ranges = ['all' => 'All time', 'this_month' => 'This month', '2m' => 'Last 2 months', '3m' => 'Last 3 months', '6m' => 'Last 6 months', '12m' => 'Last 12 months', 'last_year' => 'Last year'];
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 mb-6" data-testid="sources-filter">';
+    echo '<div class="flex flex-wrap items-center gap-2 mb-3">';
+    foreach ($ranges as $k => $label) {
+        $active = ($range === $k);
+        echo '<a href="/admin/sources?range=' . $k . '" data-testid="range-' . $k . '" class="rounded-full px-3.5 py-1.5 text-xs font-semibold ' . ($active ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200') . '">' . h($label) . '</a>';
+    }
+    echo '</div>';
+    echo '<form method="get" action="/admin/sources" class="flex flex-wrap items-end gap-2" data-testid="sources-custom-form">';
+    echo '<input type="hidden" name="range" value="custom">';
+    echo '<div><label class="block text-[11px] text-slate-500 font-semibold mb-1">From</label><input type="date" name="from" value="' . h((string)($_GET['from'] ?? '')) . '" data-testid="range-from" class="border border-slate-200 rounded-lg px-3 py-1.5 text-sm"></div>';
+    echo '<div><label class="block text-[11px] text-slate-500 font-semibold mb-1">To</label><input type="date" name="to" value="' . h((string)($_GET['to'] ?? '')) . '" data-testid="range-to" class="border border-slate-200 rounded-lg px-3 py-1.5 text-sm"></div>';
+    echo '<button type="submit" data-testid="range-apply" class="rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold px-4 py-2">Apply custom range</button>';
+    $rangeLabel = $range === 'custom' ? ('Custom: ' . h((string)($from ?: '…')) . ' to ' . h((string)($to ?: '…'))) : h($ranges[$range] ?? 'All time');
+    echo '<span class="text-xs text-slate-500 ml-auto" data-testid="sources-active-range">Showing: <b class="text-slate-700">' . $rangeLabel . '</b></span>';
+    echo '</form></div>';
 
     $tP = ['cust'=>0,'paid'=>0,'rev'=>0.0]; $tD = ['cust'=>0,'paid'=>0,'rev'=>0.0];
     $rows = '';
