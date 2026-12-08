@@ -5047,7 +5047,7 @@ function render_txn_table(array $rows, array $prefixes, bool $showCompany, strin
             . order_link_source_badge($o, 'txn-link-source-' . $o['uid'])
             . ($showCompany ? '<span class="pl-co break-words" title="' . h($o['company_name'] ?? '') . '">' . h($o['company_name'] ?? '') . '</span>' : '')
             . (!$readonly && (int)($o['prefix_id'] ?? 0) > 0 && isset($pmap[(int)$o['prefix_id']]) ? '<span class="shrink-0 rounded-md bg-brand-50 text-brand-700 ring-1 ring-brand-200 font-extrabold text-[10px] px-1.5 py-0.5" data-testid="txn-prefix-badge-' . $uidH . '" title="Sale tagged to this prefix' . (isset(prefix_owner_map()[(int)$o['prefix_id']]) ? ' (user ' . h(prefix_owner_map()[(int)$o['prefix_id']]) . ')' : '') . '">' . h($pmap[(int)$o['prefix_id']]) . '</span>' : '') . '</div>'
-            . cust_lines_html($email, (string)($o['customer_phone'] ?? ''), 'txn-email-' . $uidH, $readonly ? 'staff-phone-' . $uidH : 'txn-phone-' . $uidH, $readonly && !$fullPhone)
+            . cust_lines_html($readonly ? mask_email($email) : $email, (string)($o['customer_phone'] ?? ''), 'txn-email-' . $uidH, $readonly ? 'staff-phone-' . $uidH : 'txn-phone-' . $uidH, $readonly && !$fullPhone)
             . '</div></td>';
         echo '<td class="px-2 py-2.5 text-right align-middle pl-amt tabular-nums">' . amount_cell_html($o) . '</td>';
         if ($readonly) {
@@ -5104,7 +5104,8 @@ function staff_feedback_block(array $o): string {
     $meta = json_decode((string)($o['feedback_meta'] ?? ''), true) ?: [];
     $ver = trim((string)($meta['terms_version'] ?? ''));
     $tat = trim((string)($meta['terms_accepted_at'] ?? ''));
-    if ($fb === '' && $sig === '' && $ver === '' && $tat === '') return '';
+    $req = staff_feedback_request_html($o);
+    if ($fb === '' && $sig === '' && $ver === '' && $tat === '') return $req;
     $out = '<div class="mt-2 pt-2 border-t border-dashed border-slate-200 text-xs" data-testid="staff-feedback-'.h($o['uid']).'">';
     if ($fb !== '') {
         $rating = '';
@@ -5117,7 +5118,41 @@ function staff_feedback_block(array $o): string {
     if ($ver !== '' || $tat !== '') {
         $out .= '<div class="mt-1 text-[11px] text-slate-400">&#128737; Agreed to the terms &amp; conditions'.($ver !== '' ? ' &middot; version <span class="font-semibold text-slate-500">'.h($ver).'</span>' : '').($tat !== '' ? ' &middot; '.h(date('M j, Y H:i', strtotime($tat))) : '').'</div>';
     }
-    return $out.'</div>';
+    return $out.'</div>'.$req;
+}
+
+/* The STAFF "Request feedback by email" control shown under a transaction. Lets a
+ * user who handled the payment ask the customer for feedback (real email from the
+ * company mailbox) and check for the genuine reply - the customer's email address
+ * is always MASKED for staff. */
+function staff_feedback_request_html(array $o): string {
+    if (!in_array((string)$o['status'], ['paid','disputed','refunded','partially_refunded'], true)) return '';
+    $cid = (int)$o['company_id']; $uid = (string)$o['uid'];
+    $email = trim((string)($o['customer_email'] ?? ''));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return '';
+    $masked = mask_email($email);
+    $row = function_exists('feedback_get') ? feedback_get($cid, $uid) : null;
+    $sendUrl = '/staff/company/'.$cid.'/feedback/'.h($uid).'/send';
+    $checkUrl = '/staff/company/'.$cid.'/feedback/'.h($uid).'/check';
+    $hh = '<div class="mt-2 pt-2 border-t border-dashed border-indigo-200 text-xs" data-testid="staff-fb-email-'.h($uid).'">';
+    $hh .= '<div class="text-[11px] font-bold text-indigo-700 mb-1">&#128231; Customer Feedback (Email)</div>';
+    if (!$row) {
+        $hh .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a feedback request email to this customer now?\')">'.csrf_field();
+        $hh .= '<button type="submit" data-testid="staff-fb-request-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 text-white text-xs font-bold px-3 py-1.5 hover:bg-indigo-700">&#9993; Send email &middot; request feedback</button></form>';
+        $hh .= '<div class="text-[11px] text-slate-400 mt-1">Sends to <b>'.h($masked).'</b> &middot; reply-to &amp; a copy go to the company mailbox.</div>';
+    } else {
+        $sentAt = $row['sent_at'] ? date('M j, Y', strtotime((string)$row['sent_at'])) : '';
+        $hasReply = trim((string)($row['reply_text'] ?? '')) !== '';
+        $hh .= '<div class="text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to <b>'.h($masked).'</b></div>';
+        if ($hasReply) {
+            $hh .= '<div class="mt-1 text-[11px] text-emerald-700 font-semibold" data-testid="staff-fb-reply-'.h($uid).'">&#10003; Customer replied'.($row['reply_at'] ? ' &middot; '.h(date('M j, Y', strtotime((string)$row['reply_at']))) : '').'</div>';
+            $hh .= '<p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</p>';
+        } else {
+            $hh .= '<div class="mt-1 flex items-center gap-2"><span class="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5">&#8987; Awaiting reply</span>';
+            $hh .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="staff-fb-check-'.h($uid).'" class="rounded-lg bg-indigo-600 text-white text-[11px] font-bold px-2.5 py-1 hover:bg-indigo-700">&#8635; Check for reply</button></form></div>';
+        }
+    }
+    return $hh.'</div>';
 }
 
 function admin_dashboard_export(): void {

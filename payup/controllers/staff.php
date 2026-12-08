@@ -19,6 +19,16 @@ function staff_route(array $seg, string $method): void {
         if (!$company) { http_response_code(404); echo 'Company not found'; return; }
         $action = $seg[3] ?? '';
         if ($action === 'links') { staff_links_route($staff, $company, $seg, $method); return; }
+        if ($action === 'feedback' && $method === 'POST') {
+            $uid = (string)($seg[4] ?? ''); $fa = (string)($seg[5] ?? '');
+            $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
+            $os->execute([$uid, $cid]); $order = $os->fetch();
+            if (!$order) { http_response_code(404); echo 'Order not found'; return; }
+            if (!in_array((int)($order['prefix_id'] ?? 0), staff_prefix_ids($sid), true)) { http_response_code(403); echo 'Forbidden'; return; }
+            if ($fa === 'send')  { staff_feedback_send($company, $order); return; }
+            if ($fa === 'check') { staff_feedback_check($company, $order); return; }
+            http_response_code(404); echo 'Not found'; return;
+        }
         if (isset($seg[4]) || $method !== 'GET') { http_response_code(404); echo 'Not found'; return; }
         if ($action === 'transactions') { staff_customers_page($staff, $company, false); return; }
         if ($action === 'customers') { staff_customers_page($staff, $company, true); return; }
@@ -27,6 +37,28 @@ function staff_route(array $seg, string $method): void {
     }
 
     http_response_code(404); echo 'Not found';
+}
+
+/* Staff sends a real feedback-request email to the customer of one of their own sales. */
+function staff_feedback_send(array $company, array $order): void {
+    csrf_check();
+    $cid = (int)$company['id'];
+    $r = feedback_request_send($company, $order);
+    flash_set($r['ok'] ? 'success' : 'error', $r['ok']
+        ? 'Feedback request emailed to the customer. Their reply will show here once they respond.'
+        : 'Could not send: '.$r['error']);
+    redirect('/staff/company/'.$cid.'/'.(((string)$order['status'] === 'paid') ? 'customers' : 'transactions'));
+}
+
+/* Staff checks the company mailbox for the customer's genuine reply. */
+function staff_feedback_check(array $company, array $order): void {
+    csrf_check();
+    $cid = (int)$company['id'];
+    $r = feedback_reply_scan($company);
+    if (!$r['ok']) flash_set('error', 'Could not check for replies: '.$r['error']);
+    elseif ((int)($r['captured'] ?? 0) > 0) flash_set('success', $r['captured'].' customer repl'.($r['captured'] === 1 ? 'y' : 'ies').' captured from the mailbox.');
+    else flash_set('success', 'Mailbox checked - no new reply yet.');
+    redirect('/staff/company/'.$cid.'/'.(((string)$order['status'] === 'paid') ? 'customers' : 'transactions'));
 }
 
 function staff_home(array $staff): void {
@@ -171,7 +203,7 @@ function staff_customers_export(array $staff, array $company): void {
     foreach ($rows as $o) {
         fputcsv($out, [
             date('Y-m-d H:i', strtotime($o['created_at'])),
-            $o['customer_name'], $o['customer_email'], mask_phone($o['customer_phone'] ?? ''),
+            $o['customer_name'], mask_email((string)$o['customer_email']), mask_phone($o['customer_phone'] ?? ''),
             $pmap[(int)$o['prefix_id']] ?? '',
             number_format((float)$o['amount'], 2, '.', ''), $o['currency'],
             str_replace(['Paid', 'Failed'], ['Approved', 'Declined'], order_status_export_label($o)), (string)$o['status'] === 'failed' ? decline_short($o) : '', gateway_label((string)$o['gateway']), $o['txn_id'],

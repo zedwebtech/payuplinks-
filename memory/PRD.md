@@ -53,6 +53,12 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 ## Iteration 8 (2026-12-08)
 - Added a date-range filter to /admin/sources (admin_sources_breakdown): quick pills All time / This month / Last 2,3,6,12 months / Last year, plus a custom From-To date form. Orders filtered by created_at, pp_direct by paid_at (substr(col,1,10) BETWEEN, cross-DB). Active range label shown. Verified: all=$937,803.59, this_month=$94,869.48, 3m=$541,298.60, last_year(2025)=$0 (data is 2026).
 - NOTE: delivered zip payup-links-updated-20261208-215859.zip predates this filter - rebuild a zip before next domain upload.
+## Iteration 9 (2026-12-08)
+- Feedback-by-email now available to STAFF users (not just admins), for their own sales:
+  - "Send email - request feedback" + "Check for reply" buttons appear in the staff transaction/customer expandable row (controllers/admin.php staff_feedback_request_html, called from staff_feedback_block). Reuses lib/feedbackmail.php (real send from company mailbox, genuine reply via IMAP).
+  - Staff routes POST /staff/company/{cid}/feedback/{uid}/{send|check} (controllers/staff.php staff_feedback_send/check). Guarded by staff_can_company + prefix ownership (order.prefix_id must be in staff_prefix_ids) + csrf. Verified 403 for cross-company and non-owned-prefix, and CSRF-blocked (no email) for owned order.
+  - SECURITY: customers' email addresses are MASKED for staff everywhere - render_txn_table passes mask_email() when $readonly, and staff CSV export masks the email column. Verified full email never rendered to staff.
+- NOTE: delivered zip predates iterations 8-9 (date filter + staff feedback) - rebuild before next domain upload.
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
