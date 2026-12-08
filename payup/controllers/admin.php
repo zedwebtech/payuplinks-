@@ -1352,12 +1352,32 @@ function admin_company_overview(array $company): void {
     $cid = (int)$company['id'];
     $mNow = date('Y-m');
     $t = db()->query('SELECT '.sql_net().' net, '.sql_cb_sum().' cb_amt, '.sql_refund_sum().' rf_amt, '.sql_net('', $mNow).' month_net,
-        SUM(CASE WHEN '.sql_sale()." THEN 1 ELSE 0 END) sales_n, SUM(CASE WHEN status='disputed' THEN 1 ELSE 0 END) cb_n FROM orders WHERE company_id=".$cid)->fetch();
+        SUM(CASE WHEN '.sql_sale()." THEN 1 ELSE 0 END) sales_n, SUM(CASE WHEN status='disputed' THEN 1 ELSE 0 END) cb_n,
+        SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed_n, COALESCE(SUM(COALESCE(fee_amount,0)),0) fee_amt FROM orders WHERE company_id=".$cid)->fetch();
     $paid = (float)$t['net'];
     $count = (int)$t['sales_n'];
     $cbN = (int)$t['cb_n'];
     $cbAmt = (float)$t['cb_amt']; $rfAmt = (float)$t['rf_amt'];
     $monthNet = (float)$t['month_net'];
+    $failedN = (int)$t['failed_n'];
+    $portalFee = (float)$t['fee_amt'];
+    // PayPal Direct customers (synced from PayPal, not through the portal) - now INCLUDED in revenue.
+    $d = db()->prepare("SELECT
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) d_total,
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') AND substr(paid_at,1,7)=? THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) d_month,
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN COALESCE(fee,0) ELSE 0 END),0) d_fee,
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN 1 ELSE 0 END),0) d_n,
+        COUNT(DISTINCT CASE WHEN status NOT IN ('pending','denied','reversed') AND payer_email<>'' THEN LOWER(payer_email) END) d_cust
+        FROM pp_direct WHERE company_id=? AND hidden=0");
+    $d->execute([$mNow, $cid]); $dr = $d->fetch() ?: [];
+    $dTotal = (float)($dr['d_total'] ?? 0); $dMonth = (float)($dr['d_month'] ?? 0);
+    $dFee = (float)($dr['d_fee'] ?? 0); $dN = (int)($dr['d_n'] ?? 0); $dCust = (int)($dr['d_cust'] ?? 0);
+    $hasDirect = ($dN > 0);
+    $revMonthAll = $monthNet + $dMonth;
+    $collectedAll = $paid + $dTotal;
+    $successAll = $count + $dN;
+    $apprRate = ($count + $failedN) > 0 ? round($count * 100 / ($count + $failedN)) : 100;
+    $hold = (float)($company['hold_amount'] ?? 0);
     layout_head($company['name']); admin_topbar();
     echo '<main class="max-w-7xl mx-auto px-4 py-8">';
     render_flashes();
@@ -1365,12 +1385,49 @@ function admin_company_overview(array $company): void {
     company_tabs($company, 'overview');
     echo ppst_card_html($company);
     echo chargeback_alert_html($cid);
-    echo '<div class="grid grid-cols-2 sm:grid-cols-'.($cbN > 0 ? '5' : '4').' gap-4 mb-6">';
-    echo stat_card('Revenue This Month', money($monthNet), $monthNet < 0 ? 'rose' : 'emerald');
-    echo stat_card('Total Collected'.(($cbAmt > 0 || $rfAmt > 0) ? ' (net)' : ''), money($paid), $paid < 0 ? 'rose' : 'emerald');
-    echo stat_card('Successful Payments', (string)$count, 'brand');
+    // Headline totals (portal + PayPal direct combined)
+    echo '<div class="grid grid-cols-2 sm:grid-cols-'.($cbN > 0 ? '5' : '4').' gap-4 mb-4" data-testid="overview-stats">';
+    echo stat_card('Revenue This Month'.($hasDirect ? ' (all)' : ''), money($revMonthAll), $revMonthAll < 0 ? 'rose' : 'emerald');
+    echo stat_card('Total Collected'.(($cbAmt > 0 || $rfAmt > 0) ? ' (net)' : '').($hasDirect ? ' (all)' : ''), money($collectedAll), $collectedAll < 0 ? 'rose' : 'emerald');
+    echo stat_card('Successful Payments'.($hasDirect ? ' (all)' : ''), (string)$successAll, 'brand');
     echo stat_card('Mode', strtoupper(company_mode($cid)), company_mode($cid)==='live'?'emerald':'amber');
     if ($cbN > 0) echo '<a href="/admin/company/'.$cid.'/chargebacks" class="block" style="text-decoration:none" data-testid="overview-cb-stat">'.stat_card('Chargebacks', (string)$cbN, 'rose').'</a>';
+    echo '</div>';
+    if ($hasDirect) echo '<p class="text-xs text-slate-400 mb-6" data-testid="overview-combined-note">Totals above combine <b>Portal customers</b> and <b>PayPal Direct customers</b>.</p>';
+    else echo '<div class="mb-6"></div>';
+
+    // Breakdown by source + approval rate (so finance tallies: fees, hold, withdrawals)
+    $row = function (string $k, string $v, string $vc = 'text-slate-800') { return '<div class="flex items-center justify-between py-1.5 border-b border-slate-50 last:border-0"><span class="text-xs text-slate-500">'.h($k).'</span><span class="text-sm font-bold '.$vc.'">'.h($v).'</span></div>'; };
+    echo '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6" data-testid="overview-breakdown">';
+    // Portal customers
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5" data-testid="breakdown-portal">';
+    echo '<div class="flex items-center justify-between mb-2"><h3 class="font-bold text-slate-800 text-sm">&#128179; Portal Customers</h3><a href="/admin/company/'.$cid.'/customers" class="text-xs font-semibold text-brand-600 hover:underline">View &rarr;</a></div>';
+    echo $row('Revenue this month', money($monthNet), $monthNet < 0 ? 'text-rose-600' : 'text-emerald-600');
+    echo $row('Total collected (net)', money($paid), $paid < 0 ? 'text-rose-600' : 'text-emerald-600');
+    echo $row('Successful payments', (string)$count);
+    echo $row('Transaction approval rate', $apprRate.'%', $apprRate >= 80 ? 'text-emerald-600' : ($apprRate >= 50 ? 'text-amber-600' : 'text-rose-600'));
+    echo $row('Fees paid', money($portalFee), 'text-slate-500');
+    echo $row('Declined attempts', (string)$failedN, 'text-slate-500');
+    echo '</div>';
+    // PayPal direct customers
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5" data-testid="breakdown-direct">';
+    echo '<div class="flex items-center justify-between mb-2"><h3 class="font-bold text-slate-800 text-sm">&#9992;&#65039; PayPal Direct Customers</h3><a href="/admin/company/'.$cid.'/direct" class="text-xs font-semibold text-brand-600 hover:underline">View &rarr;</a></div>';
+    echo $row('Received this month', money($dMonth), 'text-emerald-600');
+    echo $row('Total received (net of refunds)', money($dTotal), 'text-emerald-600');
+    echo $row('Net after PayPal fees', money($dTotal - $dFee), 'text-emerald-600');
+    echo $row('PayPal fees', money($dFee), 'text-slate-500');
+    echo $row('Direct payments', (string)$dN);
+    echo $row('Direct customers', (string)$dCust);
+    echo '</div>';
+    echo '</div>';
+    // Finance tally strip: hold + withdrawals (link to Finance for the live bank figures)
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 mb-6 flex flex-wrap items-center justify-between gap-3" data-testid="overview-finance-strip">';
+    echo '<div class="flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">';
+    echo '<span class="text-slate-500">Combined collected: <b class="text-slate-800">'.h(money($collectedAll)).'</b></span>';
+    echo '<span class="text-slate-500">Total fees: <b class="text-slate-800">'.h(money($portalFee + $dFee)).'</b></span>';
+    echo '<span class="text-slate-500">Hold amount: <b class="text-amber-600">'.h(money($hold)).'</b>'.(trim((string)($company['hold_platform'] ?? '')) !== '' ? ' <span class="text-xs text-slate-400">('.h((string)$company['hold_platform']).')</span>' : '').'</span>';
+    echo '</div>';
+    echo '<a href="/admin/company/'.$cid.'/finance" class="text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-lg px-4 py-2" data-testid="overview-finance-link">Withdrawals, fees &amp; bank &rarr;</a>';
     echo '</div>';
 
     // Company info (used on invoices & receipts + destination for emails)

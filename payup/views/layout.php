@@ -645,15 +645,19 @@ function company_tabs(array $company, string $active): void {
         'gateway'  => ['Payment Gateway', "/admin/company/$id/gateway"],
     ];
     $pst = ppst_state($id);
-    echo '<div class="flex flex-wrap 2xl:flex-nowrap gap-x-0.5 border-b border-slate-200 mb-6'.($pst === 'review' ? ' bg-orange-50 rounded-t-xl' : ($pst === 'limited' ? ' bg-red-50 rounded-t-xl' : '')).'" data-testid="company-tabs" data-ppst="'.h($pst ?: 'normal').'">';
+    $wrap = $pst === 'review' ? ' bg-orange-50 border-orange-200' : ($pst === 'limited' ? ' bg-red-50 border-red-200' : ' bg-slate-50 border-slate-200');
+    // Section nav for the open company: a LEFT-aligned pill bar, visually distinct from
+    // the centered top admin nav. Scrolls horizontally on small screens, wraps on large.
+    echo '<div class="mb-6" data-testid="company-tabs" data-ppst="'.h($pst ?: 'normal').'">';
+    echo '<div class="flex items-center gap-1 overflow-x-auto xl:flex-wrap rounded-xl border p-1.5'.$wrap.'" style="scrollbar-width:thin">';
     foreach ($tabs as $key => [$label, $url]) {
         $is = $key === $active;
-        $cls = $is ? 'border-brand-500 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800';
+        $cls = $is ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-slate-900';
         $bell = '';
         if ($key === 'direct' && ($n = ppd_new_count($id)) > 0) {
-            $bell = ' <span class="inline-flex items-center gap-0.5 ml-1 rounded-full bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 align-middle shadow-sm" data-testid="company-tab-direct-bell" title="'.$n.' new PayPal direct customer(s)">'.PPD_BELL_SVG.$n.'</span>';
+            $bell = ' <span class="inline-flex items-center gap-0.5 ml-1 rounded-full '.($is ? 'bg-white/25 text-white' : 'bg-rose-600 text-white').' text-[10px] font-bold px-1.5 py-0.5 align-middle" data-testid="company-tab-direct-bell" title="'.$n.' new PayPal direct customer(s)">'.PPD_BELL_SVG.$n.'</span>';
         }
-        echo '<a href="'.$url.'" data-testid="company-tab-'.$key.'" class="inline-flex items-center gap-1 px-1.5 py-2 sm:py-2.5 text-xs sm:text-[13px] font-semibold -mb-px border-b-2 whitespace-nowrap '.$cls.'">'.h($label).$bell.'</a>';
+        echo '<a href="'.$url.'" data-testid="company-tab-'.$key.'" class="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-colors '.$cls.'">'.h($label).$bell.'</a>';
     }
-    echo '</div>';
+    echo '</div></div>';
 }

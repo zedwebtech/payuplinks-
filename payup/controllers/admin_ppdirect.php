@@ -55,7 +55,7 @@ function admin_ppd_page(array $company): void {
     echo '<main class="max-w-7xl mx-auto px-4 py-8">'; render_flashes();
     admin_company_header($company); company_tabs($company, 'direct');
     echo '<div class="rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 mb-6 flex flex-wrap items-center justify-between gap-3" data-testid="ppd-intro">';
-    echo '<div class="text-sm text-sky-900"><b>Customers who paid ' . h((string)$company['name']) . ' directly in PayPal</b> - PayPal invoices, PayPal.me, Virtual Terminal, other websites - not through ' . brand_name() . '. Read from PayPal\'s own records since ' . h(date('F j, Y', strtotime(PPD_SINCE))) . '. <b>Not counted in revenue, totals, reports or the dashboard.</b></div>';
+    echo '<div class="text-sm text-sky-900"><b>Customers who paid ' . h((string)$company['name']) . ' directly in PayPal</b> - PayPal invoices, PayPal.me, Virtual Terminal, other websites - not through ' . brand_name() . '. Read from PayPal\'s own records since ' . h(date('F j, Y', strtotime(PPD_SINCE))) . '. <b>Now included in the company Overview revenue totals.</b></div>';
     echo '<div class="flex items-center gap-3"><span class="text-xs text-sky-800" data-testid="ppd-synced-at">' . ($ppOn ? 'Last read from PayPal: <b>' . h(ppd_ago($synced)) . '</b>' : 'PayPal is not set up for this company') . '</span>';
     if ($ppOn) echo '<form method="post" action="/admin/company/' . $cid . '/direct/sync">' . csrf_field() . '<button type="submit" data-testid="ppd-sync-btn" class="text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-lg px-3 py-2 shadow-sm">&#8635; Sync with PayPal</button></form>';
     echo '</div></div>';

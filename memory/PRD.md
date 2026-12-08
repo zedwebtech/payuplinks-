@@ -30,6 +30,15 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Fixes from test iteration_2 (all 7 UI checks passed): thread reply uses reply_from (not customer_email); malformed form attribute; confirm() on first send.
 - Declined (kept out): auto-generating/fabricating customer feedback or fake email threads as PayPal evidence.
 - Test fixtures (qa_tester admin + seeded reply) were created for testing then REMOVED; DB back to admins=[admin], feedback_requests empty.
+## Iteration 5 (2026-12-08)
+- Company Overview now COMBINES revenue from Portal customers + PayPal Direct customers:
+  - Headline cards relabelled "(all)" show combined Revenue This Month, Total Collected, Successful Payments. Note clarifies the combine. (admin_company_overview, controllers/admin.php ~1351)
+  - New "Revenue breakdown by source" section (data-testid overview-breakdown): Portal card (revenue, collected, successful, transaction approval rate = paid/(paid+failed), fees, declined) and PayPal Direct card (received this month, total received net of refunds, net after PayPal fees, PayPal fees, direct payments, direct customers).
+  - Finance tally strip (overview-finance-strip): combined collected, total fees (portal fee_amount + direct fee), hold amount (+platform), link to Finance for withdrawals/bank.
+  - Direct figures read from the already-synced pp_direct table (status NOT IN pending/denied/reversed, hidden=0) - no live PayPal API call on the overview.
+  - Updated the PayPal Direct page note: now "included in the company Overview revenue totals".
+- Company sub-nav (views/layout.php company_tabs) restyled: was an underline tab bar that looked identical to the centered top admin nav; now a LEFT-aligned pill bar in a bordered rounded container (active pill filled brand-600), horizontally scrollable on mobile, wraps on xl. Clearly distinct from the top nav.
+- Verified via authenticated curl (combined numbers correct: e.g. company 2 Revenue month $48,427.60 = portal $35,920.99 + direct $12,506.61) and on transactions/finance/links/inbox pages (nav renders, no errors). Test admin removed after testing.
 ## Notes
 - PHP install and payup.conf live outside /app; a pod restart re-starts BOTH frontend and payup on port 3000 - must `supervisorctl stop frontend` then `start payup`.
 - Admin user exists (username `admin`); password unknown (hashed) - not reset.
