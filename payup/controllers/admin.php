@@ -3774,29 +3774,36 @@ function feedback_card_html(array $company, array $o): string {
 
     $sentAt = $row['sent_at'] ? date('M j, Y g:i A', strtotime((string)$row['sent_at'])) : '';
     $hasReply = trim((string)($row['reply_text'] ?? '')) !== '';
-    $h .= '<div class="rounded-lg border border-slate-200 bg-white p-3 text-sm" data-testid="feedback-thread">';
-    $h .= '<div class="text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to '.h($custEmail).'</div>';
     $subjClean = trim(preg_replace('/\s*\[FB-[A-Z0-9]+\]\s*$/i', '', (string)$row['subject']));
-    $h .= '<div class="font-semibold text-slate-800 mt-1">'.h($subjClean).'</div>';
+    $statusLabel = $hasReply ? 'Reply received' : 'Awaiting reply';
+    $statusCls = $hasReply ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800';
+    $steps = feedback_timeline_steps($row, false);
+    $h .= '<details class="group rounded-lg border border-slate-200 bg-white" data-testid="feedback-thread">';
+    $h .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-3 py-2.5" data-testid="feedback-thread-toggle">';
+    $h .= '<span class="shrink-0 text-slate-300 transition-transform group-open:rotate-180">&#9662;</span>';
+    $h .= '<span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-800 break-words">&#128231; '.h($subjClean).'</span><span class="block text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to '.h($custEmail).'</span></span>';
+    $h .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.$statusCls.'">'.($hasReply ? '&#10003; ' : '&#8987; ').$statusLabel.'</span>';
+    $h .= '</summary>';
+    $h .= '<div class="border-t border-slate-100 px-3 py-3 space-y-3">';
+    $h .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Email timeline</p>'.feedback_timeline_html($steps, $uid).'</div>';
     if ($hasReply) {
         $replyAt = $row['reply_at'] ? date('M j, Y g:i A', strtotime((string)$row['reply_at'])) : '';
         $snippet = mb_substr(trim((string)$row['reply_text']), 0, 240);
-        $h .= '<div class="mt-3 rounded-lg bg-emerald-50 border border-emerald-200 p-2.5" data-testid="feedback-reply">';
+        $h .= '<div class="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5" data-testid="feedback-reply">';
         $h .= '<div class="text-[11px] font-semibold text-emerald-700">&#10003; Reply received from '.h((string)$row['reply_from']).($replyAt !== '' ? ' &middot; '.h($replyAt) : '').'</div>';
-        $h .= '<div class="text-slate-700 mt-1 whitespace-pre-line">'.h($snippet).(mb_strlen((string)$row['reply_text']) > 240 ? '&hellip;' : '').'</div></div>';
-        $h .= '<div class="mt-3 flex flex-wrap gap-2">';
+        $h .= '<div class="text-slate-700 text-sm mt-1 whitespace-pre-line">'.h($snippet).(mb_strlen((string)$row['reply_text']) > 240 ? '&hellip;' : '').'</div></div>';
+        $h .= '<div class="flex flex-wrap gap-2">';
         $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread" target="_blank" data-testid="feedback-thread-preview" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-4 py-2">&#128196; Preview thread</a>';
         $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread?dl=1" data-testid="feedback-thread-dl" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-3 py-2">&#8681; Download PDF</a>';
         $h .= '</div>';
     } else {
-        $h .= '<div class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold px-2.5 py-1" data-testid="feedback-awaiting">&#8987; Awaiting customer reply</div>';
-        $h .= '<div class="mt-3 flex flex-wrap gap-2">';
+        $h .= '<div class="flex flex-wrap gap-2">';
         if ($box) $h .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="feedback-check-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
         else $h .= '<p class="text-[11px] text-rose-500">No mailbox configured for this company, so replies cannot be read automatically.</p>';
         if ($hasEmail) $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send the feedback request to this customer again?\')">'.csrf_field().'<button type="submit" data-testid="feedback-resend-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#9993;&#65039; Re-send request</button></form>';
         $h .= '</div>';
     }
-    $h .= '</div>';
+    $h .= '</div></details>';
     return $h.'</div>';
 }
 
@@ -5143,14 +5150,23 @@ function staff_feedback_request_html(array $o): string {
     } else {
         $sentAt = $row['sent_at'] ? date('M j, Y', strtotime((string)$row['sent_at'])) : '';
         $hasReply = trim((string)($row['reply_text'] ?? '')) !== '';
-        $hh .= '<div class="text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to <b>'.h($masked).'</b></div>';
+        $statusLabel = $hasReply ? 'Reply received' : 'Awaiting reply';
+        $statusCls = $hasReply ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800';
+        $steps = feedback_timeline_steps($row, true);
+        $hh .= '<details class="group rounded-lg border border-slate-200 bg-white" data-testid="staff-fb-thread-'.h($uid).'">';
+        $hh .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-2.5 py-2" data-testid="staff-fb-thread-toggle-'.h($uid).'">';
+        $hh .= '<span class="shrink-0 text-slate-300 transition-transform group-open:rotate-180">&#9662;</span>';
+        $hh .= '<span class="min-w-0 flex-1 text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to <b>'.h($masked).'</b></span>';
+        $hh .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.$statusCls.'">'.($hasReply ? '&#10003; ' : '&#8987; ').$statusLabel.'</span>';
+        $hh .= '</summary>';
+        $hh .= '<div class="border-t border-slate-100 px-2.5 py-2.5 space-y-2">';
+        $hh .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">Email timeline</p>'.feedback_timeline_html($steps, $uid).'</div>';
         if ($hasReply) {
-            $hh .= '<div class="mt-1 text-[11px] text-emerald-700 font-semibold" data-testid="staff-fb-reply-'.h($uid).'">&#10003; Customer replied'.($row['reply_at'] ? ' &middot; '.h(date('M j, Y', strtotime((string)$row['reply_at']))) : '').'</div>';
-            $hh .= '<p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</p>';
+            $hh .= '<div class="rounded-lg bg-emerald-50 border border-emerald-200 p-2" data-testid="staff-fb-reply-'.h($uid).'"><div class="text-[11px] font-semibold text-emerald-700">&#10003; Customer replied'.($row['reply_at'] ? ' &middot; '.h(date('M j, Y', strtotime((string)$row['reply_at']))) : '').'</div><p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed whitespace-pre-line">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</p></div>';
         } else {
-            $hh .= '<div class="mt-1 flex items-center gap-2"><span class="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5">&#8987; Awaiting reply</span>';
-            $hh .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="staff-fb-check-'.h($uid).'" class="rounded-lg bg-indigo-600 text-white text-[11px] font-bold px-2.5 py-1 hover:bg-indigo-700">&#8635; Check for reply</button></form></div>';
+            $hh .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="staff-fb-check-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold px-2.5 py-1 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
         }
+        $hh .= '</div></details>';
     }
     return $hh.'</div>';
 }
@@ -5896,7 +5912,7 @@ function admin_customer_detail_page(string $uid, bool $fragment = false): void {
         if (!$hasFb) echo '<p class="text-xs text-slate-400 mt-3">Feedback letter &amp; IP report appear once the customer signs the confirmation.</p>';
         echo feedback_card_html(company_by_id($cid) ?: ['id' => $cid, 'name' => (string)$o['company_name'], 'email' => '', 'slug' => ''], $o);
     }
-    if ($ls = link_send_for_order($o)) echo ls_customer_history_html(company_by_id($cid) ?: ['id' => $cid, 'slug' => '', 'name' => $o['company_name']], [$ls], true);
+    if ($ls = link_send_for_order($o)) echo ls_customer_history_html(company_by_id($cid) ?: ['id' => $cid, 'slug' => '', 'name' => $o['company_name']], [$ls]);
     echo '</div>';
     if (!$fragment) { echo '</main>'; layout_foot(); }
 }
@@ -6297,7 +6313,7 @@ function admin_txn_detail(array $company, string $uid): void {
     }
     echo '</div>';
     if (in_array($o['status'], ['paid','partially_refunded'], true) && $remaining > 0.005) echo '<p class="text-[11px] text-slate-400 mt-2 text-right" data-testid="refund-hint"><b>Full refund</b> returns the whole remaining '.money($remaining,$o['currency']).'. <b>Refund partial</b> returns just the amount you type (status becomes "Partially refunded"). Processed live on '.h(['paypal'=>'PayPal','nmi'=>'NMI','authnet'=>'Authorize.Net'][$o['gateway']] ?? 'the payment gateway').'.</p>';
-    if ($ls = link_send_for_order($o)) echo ls_customer_history_html($company, [$ls], true);
+    if ($ls = link_send_for_order($o)) echo ls_customer_history_html($company, [$ls]);
     echo '</div></main>'; layout_foot();
 }
 

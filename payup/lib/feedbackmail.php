@@ -63,6 +63,47 @@ function feedback_get(int $cid, string $uid): ?array {
     return $st->fetch() ?: null;
 }
 
+/* Milestones of ONE feedback request, built only from what really happened:
+ * requested -> email sent -> delivered -> customer responded. Each row:
+ * ['at','title','detail','tone'] where tone = done | todo. When $mask is true
+ * (staff view) the customer's reply address is obfuscated. */
+function feedback_timeline_steps(array $row, bool $mask = false): array {
+    $created = trim((string)($row['created_at'] ?? ''));
+    $sent = trim((string)($row['sent_at'] ?? ''));
+    $replyAt = trim((string)($row['reply_at'] ?? ''));
+    $hasReply = trim((string)($row['reply_text'] ?? '')) !== '';
+    $from = trim((string)($row['reply_from'] ?? ''));
+    if ($mask && $from !== '' && function_exists('mask_email')) $from = mask_email($from);
+    $first = $created !== '' ? $created : $sent;
+    $steps = [];
+    $steps[] = [$first, 'Feedback requested', 'Feedback request created for this customer', $first !== '' ? 'done' : 'todo'];
+    $steps[] = [$sent, 'Request email sent', $sent !== '' ? 'Sent to the customer from the company mailbox' : 'Not sent yet', $sent !== '' ? 'done' : 'todo'];
+    $steps[] = [$sent, 'Email delivered', 'Delivered to the mail server &middot; a copy saved to the company mailbox', $sent !== '' ? 'done' : 'todo'];
+    if ($hasReply) $steps[] = [$replyAt, 'Customer responded', 'Genuine reply received' . ($from !== '' ? ' from ' . $from : '') . ' &middot; shown in the thread below', 'done'];
+    else $steps[] = ['', 'Customer responded', 'Waiting for the customer to reply by email', 'todo'];
+    return $steps;
+}
+
+/* Renders the feedback-request milestones as a compact vertical timeline. */
+function feedback_timeline_html(array $steps, string $uid): string {
+    $box = ['done' => 'border-emerald-200 bg-emerald-50', 'todo' => 'border-dashed border-slate-300 bg-white'];
+    $mark = ['done' => ['bg-emerald-500 text-white', '&#10003;'], 'todo' => ['bg-white ring-2 ring-inset ring-slate-300', '']];
+    $ink = ['done' => 'text-emerald-800', 'todo' => 'text-slate-500'];
+    $sub = ['done' => 'text-emerald-700', 'todo' => 'text-slate-400'];
+    $uidH = h($uid);
+    $o = '<ol class="relative space-y-1.5" data-testid="feedback-timeline-' . $uidH . '">';
+    foreach ($steps as $i => [$at, $title, $detail, $tone]) {
+        [$mk, $ic] = $mark[$tone];
+        $when = $at !== '' ? date('M j, Y g:i A', strtotime($at)) . ' UTC' : '';
+        $o .= '<li class="flex items-start gap-2.5 rounded-xl border ' . $box[$tone] . ' px-2.5 py-1.5" data-testid="feedback-step-' . $uidH . '-' . $i . '">';
+        $o .= '<span class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ' . $mk . '">' . $ic . '</span>';
+        $o .= '<div class="min-w-0 flex-1"><div class="flex flex-wrap items-baseline justify-between gap-x-2"><span class="text-xs font-bold ' . $ink[$tone] . '">' . h($title) . '</span>' . ($when !== '' ? '<span class="text-[10px] ' . $sub[$tone] . '">' . h($when) . '</span>' : '') . '</div>';
+        if ($detail !== '') $o .= '<p class="text-[11px] ' . $sub[$tone] . ' mt-0.5 break-words">' . $detail . '</p>';
+        $o .= '</div></li>';
+    }
+    return $o . '</ol>';
+}
+
 /* Build a UNIQUE request (subject + body) for this order. Wording varies
  * deterministically by order id so no two customers get the same message; the
  * match token is random so replies can be tied back to this exact request. */
