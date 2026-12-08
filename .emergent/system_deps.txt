@@ -1,3 +1,4 @@
+mariadb-server=1:10.11.19-0+deb12u1
 php8.2-cli=8.2.36-1~deb12u1
 php8.2-curl=8.2.36-1~deb12u1
 php8.2-gd=8.2.36-1~deb12u1

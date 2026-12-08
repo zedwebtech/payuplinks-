@@ -60,6 +60,7 @@ function admin_route(array $seg, string $method): void {
     }
     // Global chargeback manager (all companies).
     if (($seg[1] ?? '') === 'chargebacks' && ($seg[2] ?? '') === 'sync' && $method === 'POST') { admin_chargebacks_sync(); return; }
+    if (($seg[1] ?? '') === 'sources') { admin_sources_breakdown(); return; }
     if (($seg[1] ?? '') === 'chargebacks') { if (($_GET['view'] ?? '') === 'alerts') { admin_cba_page(); return; } if (($_GET['view'] ?? '') === 'review') { admin_cb_review_page(); return; } admin_chargebacks_page(); return; }
     // A file we sent PayPal for a dispute (Resolution Center evidence).
     if (($seg[1] ?? '') === 'cbdoc' && !empty($seg[2]) && !empty($seg[3])) { admin_cb_doc((int)$seg[2], (string)$seg[3], (int)($seg[4] ?? -1), (int)($seg[5] ?? -1)); return; }
@@ -840,6 +841,83 @@ function gw_pill(string $label, bool $on): string {
 }
 
 /* Dashboard tab on /admin: KPI cards, charts and a per-company revenue table. */
+function admin_sources_breakdown(): void {
+    $mNow = date('Y-m');
+    // Portal (orders) per company
+    $portal = [];
+    foreach (db()->query("SELECT company_id,
+            COUNT(DISTINCT CASE WHEN status IN ('paid','disputed','refunded','partially_refunded') AND customer_email<>'' THEN LOWER(customer_email) END) cust,
+            SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) paid_n,
+            COALESCE(SUM(CASE WHEN status IN ('paid','disputed','refunded','partially_refunded') THEN amount - COALESCE(fee_amount,0) ELSE 0 END),0) rev
+        FROM orders GROUP BY company_id")->fetchAll() as $r) {
+        $portal[(int)$r['company_id']] = $r;
+    }
+    // PayPal direct (pp_direct) per company
+    $direct = [];
+    foreach (db()->query("SELECT company_id,
+            COUNT(DISTINCT CASE WHEN status NOT IN ('pending','denied','reversed') AND payer_email<>'' THEN LOWER(payer_email) END) cust,
+            SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN 1 ELSE 0 END) paid_n,
+            COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) rev
+        FROM pp_direct WHERE hidden=0 GROUP BY company_id")->fetchAll() as $r) {
+        $direct[(int)$r['company_id']] = $r;
+    }
+    $companies = db()->query("SELECT id, name, enabled FROM companies ORDER BY name")->fetchAll();
+
+    layout_head('Revenue by source'); admin_topbar();
+    echo '<main class="max-w-7xl mx-auto px-4 py-8" data-testid="sources-page">';
+    render_flashes();
+    echo '<div class="mb-6"><a href="/admin" class="text-sm text-slate-500 hover:text-slate-800">&larr; Dashboard</a>';
+    echo '<h1 class="text-2xl font-extrabold text-slate-800 mt-1" data-testid="sources-heading">Customers &amp; revenue by company</h1>';
+    echo '<p class="text-sm text-slate-500 mt-1">Portal customers and PayPal Direct customers for every company, with each source\'s revenue and the combined total.</p></div>';
+
+    $tP = ['cust'=>0,'paid'=>0,'rev'=>0.0]; $tD = ['cust'=>0,'paid'=>0,'rev'=>0.0];
+    $rows = '';
+    foreach ($companies as $c) {
+        $cid = (int)$c['id'];
+        $p = $portal[$cid] ?? ['cust'=>0,'paid_n'=>0,'rev'=>0];
+        $d = $direct[$cid] ?? ['cust'=>0,'paid_n'=>0,'rev'=>0];
+        $pRev = (float)$p['rev']; $dRev = (float)$d['rev']; $total = $pRev + $dRev;
+        $tP['cust'] += (int)$p['cust']; $tP['paid'] += (int)$p['paid_n']; $tP['rev'] += $pRev;
+        $tD['cust'] += (int)$d['cust']; $tD['paid'] += (int)$d['paid_n']; $tD['rev'] += $dRev;
+        $rows .= '<tr data-testid="sources-row-'.$cid.'">'
+            . '<td style="font-weight:700;color:#0f172a"><a href="/admin/company/'.$cid.'" class="hover:underline">'.h((string)$c['name']).'</a>'.((int)$c['enabled'] !== 1 ? ' <span class="text-[10px] text-slate-400">(hidden)</span>' : '').'</td>'
+            . '<td class="dash-num" data-testid="sources-portal-cust-'.$cid.'">'.number_format((int)$p['cust']).'</td>'
+            . '<td class="dash-num text-slate-500">'.number_format((int)$p['paid_n']).'</td>'
+            . '<td class="dash-num" style="color:#4f46e5;font-weight:700">'.h(money($pRev)).'</td>'
+            . '<td class="dash-num" data-testid="sources-direct-cust-'.$cid.'">'.number_format((int)$d['cust']).'</td>'
+            . '<td class="dash-num text-slate-500">'.number_format((int)$d['paid_n']).'</td>'
+            . '<td class="dash-num" style="color:#059669;font-weight:700">'.h(money($dRev)).'</td>'
+            . '<td class="dash-num" style="color:#0f172a;font-weight:800">'.h(money($total)).'</td>'
+            . '</tr>';
+    }
+    $grand = $tP['rev'] + $tD['rev'];
+
+    echo '<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">';
+    echo '<div id="portal" class="dash-card" style="scroll-margin-top:90px"><div class="kpi-label" style="color:#4f46e5">Portal Customers</div><div style="font-size:1.6rem;font-weight:800;color:#0f172a;margin-top:4px" data-testid="sources-total-portal-cust">'.number_format($tP['cust']).'</div><div class="text-xs text-slate-500 mt-1">'.number_format($tP['paid']).' paid &middot; revenue <b>'.h(money($tP['rev'])).'</b></div></div>';
+    echo '<div id="direct" class="dash-card" style="scroll-margin-top:90px"><div class="kpi-label" style="color:#059669">PayPal Direct Customers</div><div style="font-size:1.6rem;font-weight:800;color:#0f172a;margin-top:4px" data-testid="sources-total-direct-cust">'.number_format($tD['cust']).'</div><div class="text-xs text-slate-500 mt-1">'.number_format($tD['paid']).' paid &middot; revenue <b>'.h(money($tD['rev'])).'</b></div></div>';
+    echo '</div>';
+
+    echo '<style>.src-tbl{width:100%;border-collapse:collapse;font-size:.9rem;background:#fff;border:1px solid #f1f5f9;border-radius:1rem;overflow:hidden}
+    .src-tbl th{text-align:left;font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;color:#475569;font-weight:700;padding:.7rem .8rem;border-bottom:1px solid #eef2f7;white-space:nowrap;background:#f8fafc}
+    .src-tbl td{padding:.7rem .8rem;border-bottom:1px solid #f8fafc;white-space:nowrap}
+    .src-tbl tr:hover td{background:#f8fafc}.dash-num{font-variant-numeric:tabular-nums}
+    .src-wrap{overflow-x:auto;border-radius:1rem;box-shadow:0 10px 30px -18px rgba(15,23,42,.18)}
+    .src-tbl tfoot td{font-weight:800;color:#0f172a;background:#f1f5f9;border-top:2px solid #e2e8f0}</style>';
+    echo '<div class="src-wrap"><table class="src-tbl" data-testid="sources-table"><thead><tr>'
+        . '<th>Company</th>'
+        . '<th>Portal customers</th><th>Portal paid</th><th>Portal revenue</th>'
+        . '<th>Direct customers</th><th>Direct paid</th><th>Direct revenue</th>'
+        . '<th>Total revenue</th>'
+        . '</tr></thead><tbody>'.$rows.'</tbody>'
+        . '<tfoot><tr><td>All companies</td>'
+        . '<td class="dash-num">'.number_format($tP['cust']).'</td><td class="dash-num">'.number_format($tP['paid']).'</td><td class="dash-num">'.h(money($tP['rev'])).'</td>'
+        . '<td class="dash-num">'.number_format($tD['cust']).'</td><td class="dash-num">'.number_format($tD['paid']).'</td><td class="dash-num">'.h(money($tD['rev'])).'</td>'
+        . '<td class="dash-num" data-testid="sources-grand-total">'.h(money($grand)).'</td></tr></tfoot>'
+        . '</table></div>';
+    echo '</main>';
+    layout_foot();
+}
+
 function admin_dashboard_section(): void {
     fx_backfill();
     $mNow = date('Y-m');
@@ -866,6 +944,19 @@ function admin_dashboard_section(): void {
     $successCount = (int)$t['sales_n']; // captured sales (paid + later disputed / refunded)
     $avg = $successCount > 0 ? $allSales / $successCount : 0.0;
     $approval = ($successCount + $failed) > 0 ? round($successCount / ($successCount + $failed) * 100) : 0;
+
+    // PayPal Direct customers (synced from PayPal) - now folded into the dashboard revenue.
+    $dAll = db()->query("SELECT
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) tot,
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') AND substr(paid_at,1,7)='$mNow' THEN amount - COALESCE(refunded_amount,0) ELSE 0 END),0) mon,
+        COALESCE(SUM(CASE WHEN status NOT IN ('pending','denied','reversed') THEN 1 ELSE 0 END),0) n,
+        COUNT(DISTINCT CASE WHEN status NOT IN ('pending','denied','reversed') AND payer_email<>'' THEN LOWER(payer_email) END) cust
+        FROM pp_direct WHERE hidden=0")->fetch();
+    $dTotal = (float)$dAll['tot']; $dMonth = (float)$dAll['mon']; $dN = (int)$dAll['n']; $dCust = (int)$dAll['cust'];
+    $portalCust = (int)db()->query("SELECT COUNT(DISTINCT LOWER(customer_email)) FROM orders WHERE status IN ('paid','disputed','refunded','partially_refunded') AND customer_email<>''")->fetchColumn();
+    $monthRevAll = $monthRev + $dMonth;
+    $allRevAll   = $allRev + $dTotal;
+    $hasDirect   = $dN > 0;
 
     $bySrc = db()->query("SELECT gateway, ".sql_net()." amt, COUNT(*) n FROM orders WHERE $SALE GROUP BY gateway ORDER BY amt DESC")->fetchAll();
     $byPrefix = db()->query("SELECT COALESCE(p.code,'No prefix') code, ".sql_net('o')." amt
@@ -952,8 +1043,14 @@ function admin_dashboard_section(): void {
     // TOP ROW: tiny KPI boxes stacked on the LEFT, the three charts fill the RIGHT (same row)
     echo '<div class="dash-top">';
     echo '<div class="dash-kpis" data-testid="dashboard-kpis">';
-    echo $kpi('Revenue This Month', money($monthRev), $monthTxn.' paid in '.date('M').deduction_note($monthCb, $monthRf), $monthRev < 0 ? '#ef4444' : '#10b981', '&#128197;', 'kpi-month-revenue');
-    echo $kpi('All-Time Revenue', money($allRev), 'Today <b class="text-slate-700">'.h(money($todayRev)).'</b>'.(($allCb > 0 || $allRf > 0) ? ' &middot; <span class="text-slate-500">net of</span>'.deduction_note($allCb, $allRf, ' ', false) : ''), '#0ea5e9', '&#128176;', 'kpi-all-revenue');
+    echo $kpi('Revenue This Month', money($monthRevAll), $monthTxn.' paid in '.date('M').($hasDirect ? ' &middot; incl. PayPal direct' : '').deduction_note($monthCb, $monthRf), $monthRevAll < 0 ? '#ef4444' : '#10b981', '&#128197;', 'kpi-month-revenue');
+    echo $kpi('All-Time Revenue', money($allRevAll), 'Today <b class="text-slate-700">'.h(money($todayRev)).'</b>'.($hasDirect ? ' &middot; <span class="text-slate-500">portal + PayPal direct</span>' : (($allCb > 0 || $allRf > 0) ? ' &middot; <span class="text-slate-500">net of</span>'.deduction_note($allCb, $allRf, ' ', false) : '')), '#0ea5e9', '&#128176;', 'kpi-all-revenue');
+    echo '<a href="/admin/sources#portal" data-testid="kpi-portal-customers-link">'
+        . $kpi('Portal Customers', number_format($portalCust), '<span class="text-indigo-600 font-semibold">by company &rarr;</span>', '#6366f1', '&#128179;', 'kpi-portal-customers')
+        . '</a>';
+    echo '<a href="/admin/sources#direct" data-testid="kpi-direct-customers-link">'
+        . $kpi('PayPal Direct Customers', number_format($dCust), $hasDirect ? '<b class="text-slate-700">'.h(money($dTotal)).'</b> &middot; <span class="text-emerald-600 font-semibold">by company &rarr;</span>' : 'None yet', '#10b981', '&#9992;&#65039;', 'kpi-direct-customers')
+        . '</a>';
     echo $kpi('Paid Transactions', number_format($txnCount), 'Avg. <b class="text-slate-700">'.h(money($avg)).'</b>', '#0ea5e9', '&#9989;', 'kpi-paid-txns');
     echo $kpi('Approval Rate', $approval.'%', $failed.' failed &middot; '.$pending.' pending', $approval >= 60 ? '#f59e0b' : '#ef4444', '&#128202;', 'kpi-approval');
     $cbSub = $cbCount > 0

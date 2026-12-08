@@ -14,24 +14,45 @@ declare(strict_types=1);
 function feedback_table_ensure(): void {
     static $done = false;
     if ($done) return;
-    db()->exec('CREATE TABLE IF NOT EXISTS feedback_requests (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        company_id INTEGER NOT NULL,
-        order_uid TEXT NOT NULL,
-        token TEXT NOT NULL,
-        customer_email TEXT NOT NULL,
-        customer_name TEXT,
-        subject TEXT NOT NULL,
-        request_html TEXT NOT NULL,
-        request_text TEXT,
-        sent_at TEXT,
-        reply_text TEXT,
-        reply_from TEXT,
-        reply_at TEXT,
-        reply_uid INTEGER DEFAULT 0,
-        created_at TEXT NOT NULL,
-        UNIQUE(company_id, order_uid)
-    )');
+    if (function_exists('db_is_mysql') && db_is_mysql()) {
+        db()->exec('CREATE TABLE IF NOT EXISTS feedback_requests (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            company_id INT NOT NULL,
+            order_uid VARCHAR(64) NOT NULL,
+            token VARCHAR(64) NOT NULL,
+            customer_email VARCHAR(190) NOT NULL,
+            customer_name VARCHAR(190),
+            subject TEXT NOT NULL,
+            request_html MEDIUMTEXT NOT NULL,
+            request_text MEDIUMTEXT,
+            sent_at VARCHAR(40),
+            reply_text MEDIUMTEXT,
+            reply_from VARCHAR(190),
+            reply_at VARCHAR(40),
+            reply_uid INT DEFAULT 0,
+            created_at VARCHAR(40) NOT NULL,
+            UNIQUE KEY uq_fbreq (company_id, order_uid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    } else {
+        db()->exec('CREATE TABLE IF NOT EXISTS feedback_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL,
+            order_uid TEXT NOT NULL,
+            token TEXT NOT NULL,
+            customer_email TEXT NOT NULL,
+            customer_name TEXT,
+            subject TEXT NOT NULL,
+            request_html TEXT NOT NULL,
+            request_text TEXT,
+            sent_at TEXT,
+            reply_text TEXT,
+            reply_from TEXT,
+            reply_at TEXT,
+            reply_uid INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL,
+            UNIQUE(company_id, order_uid)
+        )');
+    }
     $done = true;
 }
 

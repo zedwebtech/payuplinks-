@@ -43,7 +43,16 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Feedback email thread restyled to a NATURAL email-client (Gmail-style) conversation instead of a branded document: subject + "Inbox" chip, two messages with coloured avatar initials, "Name <email>" + "to <email>" lines, timestamps and star/reply icons, real request body + real reply body. No letterhead/title/footer. (lib/feedbackmail.php feedback_thread_html). Still only renders when a genuine reply exists.
 - New feedback_thread_document() renders that natural thread to a PDF and is now attached to the evidence/dispute pack (order_doc_attachments) as FeedbackEmailThread-<tag>.pdf - only when the customer genuinely replied.
 - Verified: evidence pack now lists FeedbackEmailThread alongside DisputeShield/Receipt/Invoice/etc; natural thread screenshot confirmed.
+## Iteration 7 (2026-12-08)
+- Imported the user's uploaded production DB (MySQL dump) into the SQLite preview via a PDO row-copy (installed MariaDB, imported dump, copied all tables into paylink.sqlite, stopped MariaDB). Preview now = their real data: 10 companies, 1,044 paid orders, 1,047 PayPal-direct. Verified $91,027.93 = portal revenue this month (combined w/ direct = $92,083.92). App stays on SQLite (no data/db.config.php).
+- Global Dashboard (admin_dashboard_section): "Revenue This Month" and "All-Time Revenue" KPIs now COMBINE portal + PayPal-direct. Added two KPI cards: "Portal Customers" and "PayPal Direct Customers" (counts), each linking to the new drill-down.
+- New drill-down page /admin/sources (admin_sources_breakdown): per-company table - Portal customers/paid/revenue, Direct customers/paid/revenue, Total revenue, with an all-companies totals row and summary cards. Route added in admin_route.
+- Company sub-nav (views/layout.php company_tabs): now flex-wrap (was overflow-x-auto) so ALL tabs are visible without horizontal scrolling; stays a distinct left-aligned pill bar.
+- Made feedback_table_ensure() driver-aware (MySQL AUTO_INCREMENT vs SQLite AUTOINCREMENT) so the feedback feature also works on the user's MySQL production.
+- Verified: authenticated curl + screenshots (dashboard KPIs, /admin/sources table totals $937,803.59, wrapped nav). All pages 200, no backend errors. Test admin removed; DB admins=[admin].
 ## Notes
+- The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
+- MariaDB was installed+used only to load the dump, then stopped; /var/lib/mysql is NOT persistent across pod restarts (not needed - data lives in SQLite now).
 - PHP install and payup.conf live outside /app; a pod restart re-starts BOTH frontend and payup on port 3000 - must `supervisorctl stop frontend` then `start payup`.
 - Admin user exists (username `admin`); password unknown (hashed) - not reset.
 - Feedback send/IMAP capture validated via backend CLI with the app's PL_IMAP_MOCK; real send/live-IMAP not automated (would email real customers).
