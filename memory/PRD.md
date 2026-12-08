@@ -73,6 +73,13 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Verified via QA admin+staff + seeded replied fixture: admin & staff boxes render green on reply with masked staff email (no leak); edit dropdown prefilled with current email and "Update & send" present on a fresh order; order emails unchanged after UI checks. Fixtures removed (admins=[admin], staff_users=0, feedback_requests=0).
 - NOTE: delivered zip predates iterations 8-11 - rebuild before next domain upload.
 
+## Iteration 12 (2026-12-08)
+- Imported the user's newer MySQL dump (payup-links-database-20261208-223308.sql, inside their zip) into preview SQLite via scripts/import_mysql_dump.php (no MariaDB needed - parses tuples, replaces each table, skips finance_cache, writes a safety copy first). Stopped payup during import, then REINDEX+VACUUM, integrity ok.
+- Verified against the user's targets: Portal Customers = 1074 (exact), Revenue This Month (combined portal+PayPal direct) = $92,233.91 (exact: portal $91,177.92 + pp_direct $1,055.99). orders=1972, paid=1045, companies=10, pp_direct=1053, documents=14480. staff tables empty, feedback_requests empty.
+- Built a fresh FULL deployment zip from the LIVE preview DB (not the old git-commit source): VACUUM INTO clean copy, dropped regenerable finance_cache, journal_mode=DELETE, integrity ok. Ships code+vendor+assets+views + data/paylink.sqlite + data/secret.key + database/db.config.php.example + README-IMPORT.txt. Excludes node_modules, data/cache, data/docs, data/cbdocs, WAL/SHM, dompdf font json caches, and ships NO real database/db.config.php (preserves the domain's MySQL config).
+- Per-table no-data-loss check staged-vs-live: all 27 tables identical row counts. Archive re-verified after zipping: integrity ok, paid 1045, portal cust 1074.
+- DELIVERED zip (served statically by router.php from the app root /dl/): /dl/payup-links-updated-20261208-223949-17615cc7.zip -> https://zip-preview-44--0eqyoykq.preview.emergentagent.com/dl/payup-links-updated-20261208-223949-17615cc7.zip (HTTP 200, 8,376,058 bytes, application/zip). Includes iterations 8-11 code (date filter, staff feedback, feedback timelines/dropdowns, green-on-reply, edit-email).
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
