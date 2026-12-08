@@ -39,6 +39,10 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
   - Updated the PayPal Direct page note: now "included in the company Overview revenue totals".
 - Company sub-nav (views/layout.php company_tabs) restyled: was an underline tab bar that looked identical to the centered top admin nav; now a LEFT-aligned pill bar in a bordered rounded container (active pill filled brand-600), horizontally scrollable on mobile, wraps on xl. Clearly distinct from the top nav.
 - Verified via authenticated curl (combined numbers correct: e.g. company 2 Revenue month $48,427.60 = portal $35,920.99 + direct $12,506.61) and on transactions/finance/links/inbox pages (nav renders, no errors). Test admin removed after testing.
+## Iteration 6 (2026-12-08)
+- Feedback email thread restyled to a NATURAL email-client (Gmail-style) conversation instead of a branded document: subject + "Inbox" chip, two messages with coloured avatar initials, "Name <email>" + "to <email>" lines, timestamps and star/reply icons, real request body + real reply body. No letterhead/title/footer. (lib/feedbackmail.php feedback_thread_html). Still only renders when a genuine reply exists.
+- New feedback_thread_document() renders that natural thread to a PDF and is now attached to the evidence/dispute pack (order_doc_attachments) as FeedbackEmailThread-<tag>.pdf - only when the customer genuinely replied.
+- Verified: evidence pack now lists FeedbackEmailThread alongside DisputeShield/Receipt/Invoice/etc; natural thread screenshot confirmed.
 ## Notes
 - PHP install and payup.conf live outside /app; a pod restart re-starts BOTH frontend and payup on port 3000 - must `supervisorctl stop frontend` then `start payup`.
 - Admin user exists (username `admin`); password unknown (hashed) - not reset.

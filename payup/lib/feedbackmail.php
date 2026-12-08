@@ -265,46 +265,89 @@ function feedback_reply_scan(array $company, int $lookback = 80): array {
 
 /* Email-thread document (request + the customer's genuine reply). Returns null
  * until a real reply has been captured. */
+/* Renders the REAL feedback exchange (the email we actually sent + the reply the
+ * customer actually sent back) as a natural email-client conversation - like a
+ * screenshot of an inbox thread, not a branded document. */
 function feedback_thread_html(array $company, array $order, array $row): string {
     $cid = (int)$company['id'];
     $box = company_imap_settings($cid)['user'];
     $companyEmail = filter_var($box, FILTER_VALIDATE_EMAIL) ? $box : (string)($company['email'] ?? '');
     $cust = trim((string)$row['customer_name']) ?: (string)$row['customer_email'];
-    $logo = function_exists('doc_logo_img') ? doc_logo_img($company, 'max-height:40px;max-width:150px;') : '';
-    $sentAt = $row['sent_at'] ? date('M j, Y g:i A', strtotime((string)$row['sent_at'])) : '';
-    $replyAt = $row['reply_at'] ? date('M j, Y g:i A', strtotime((string)$row['reply_at'])) : '';
+    $custEmail = (string)($row['reply_from'] ?: $row['customer_email']);
+    $sentAt = $row['sent_at'] ? date('D, M j, Y, g:i A', strtotime((string)$row['sent_at'])) : '';
+    $replyAt = $row['reply_at'] ? date('D, M j, Y, g:i A', strtotime((string)$row['reply_at'])) : '';
     $subjClean = trim(preg_replace('/\s*\[FB-[A-Z0-9]+\]\s*$/i', '', (string)$row['subject']));
-    $replyParas = '';
-    foreach (preg_split('/\n{1,}/', (string)$row['reply_text']) as $p) { $p = trim($p); if ($p !== '') $replyParas .= '<p style="margin:0 0 10px;line-height:1.6">' . h($p) . '</p>'; }
 
-    $msgCard = function (string $fromName, string $fromEmail, string $toName, string $toEmail, string $when, string $bodyHtml, string $accent) {
+    $bodyParas = function (string $text, string $color) {
+        $out = '';
+        foreach (preg_split('/\n{1,}/', $text) as $p) { $p = trim($p); if ($p !== '') $out .= '<p style="margin:0 0 12px;line-height:1.7;color:' . $color . '">' . h($p) . '</p>'; }
+        return $out !== '' ? $out : '<p style="margin:0;color:' . $color . '">&nbsp;</p>';
+    };
+
+    // Palette of avatar colours (Gmail-like), picked from the sender's initial.
+    $avatarColor = function (string $s) {
+        $colors = ['#1a73e8', '#d93025', '#188038', '#e37400', '#9334e6', '#1967d2', '#c5221f', '#b06000'];
+        $s = trim($s); $c = $s !== '' ? ord(strtoupper($s[0])) : 65;
+        return $colors[$c % count($colors)];
+    };
+
+    $message = function (string $fromName, string $fromEmail, string $toName, string $toEmail, string $when, string $bodyHtml, bool $isReply) use ($avatarColor) {
         $init = strtoupper(substr(trim($fromName) !== '' ? $fromName : $fromEmail, 0, 1));
-        return '<div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin:0 0 14px">'
+        $bg = $avatarColor($fromName !== '' ? $fromName : $fromEmail);
+        $toLabel = $toName !== '' ? $toName : $toEmail;
+        return '<div style="padding:18px 24px;border-bottom:1px solid #f1f3f4">'
             . '<table style="width:100%;border-collapse:collapse"><tr>'
-            . '<td style="width:40px;vertical-align:top"><div style="width:34px;height:34px;border-radius:50%;background:' . $accent . ';color:#fff;font-weight:700;text-align:center;line-height:34px;font-size:15px">' . h($init) . '</div></td>'
-            . '<td style="vertical-align:top;padding-left:10px">'
-            . '<div style="font-size:14px;font-weight:700;color:#0f172a">' . h($fromName) . ' <span style="font-weight:400;color:#64748b">&lt;' . h($fromEmail) . '&gt;</span></div>'
-            . '<div style="font-size:12px;color:#64748b">to ' . h($toName !== '' ? $toName : $toEmail) . ' &lt;' . h($toEmail) . '&gt;' . ($when !== '' ? ' &middot; ' . h($when) : '') . '</div>'
-            . '<div style="font-size:14px;color:#1e293b;margin-top:10px">' . $bodyHtml . '</div>'
+            . '<td style="width:46px;vertical-align:top"><div style="width:38px;height:38px;border-radius:50%;background:' . $bg . ';color:#fff;font-weight:700;text-align:center;line-height:38px;font-size:17px;font-family:Arial,Helvetica,sans-serif">' . h($init) . '</div></td>'
+            . '<td style="vertical-align:top;padding-left:12px">'
+            . '<table style="width:100%;border-collapse:collapse"><tr>'
+            . '<td style="vertical-align:top">'
+            . '<div style="font-size:14px;color:#202124"><b>' . h($fromName) . '</b> <span style="color:#5f6368">&lt;' . h($fromEmail) . '&gt;</span></div>'
+            . '<div style="font-size:12px;color:#5f6368;margin-top:2px">to ' . h($toLabel) . ' &lt;' . h($toEmail) . '&gt;</div>'
+            . '</td>'
+            . '<td style="vertical-align:top;text-align:right;white-space:nowrap">'
+            . '<span style="font-size:12px;color:#5f6368">' . h($when) . '</span>'
+            . ' <span style="color:#dadce0;font-size:14px">&#9734;</span>'
+            . ' <span style="color:#5f6368;font-size:14px">&#8617;</span>'
+            . '</td>'
+            . '</tr></table>'
+            . '<div style="font-size:14px;color:#3c4043;margin-top:12px">' . $bodyHtml . '</div>'
             . '</td></tr></table></div>';
     };
 
-    $requestBody = '<p style="margin:0 0 10px;line-height:1.6;color:#475569">' . nl2br(h((string)$row['request_text'])) . '</p>';
+    $requestBody = $bodyParas((string)$row['request_text'], '#3c4043');
+    $replyBody = $bodyParas((string)$row['reply_text'], '#202124');
 
-    return '<!doctype html><html><head><meta charset="utf-8"></head>'
-        . '<body style="margin:0;font-family:Arial,Helvetica,sans-serif;color:#1e293b;background:#fff">'
-        . '<div style="max-width:720px;margin:0 auto;padding:28px 26px">'
-        . '<table style="width:100%;border-collapse:collapse;margin-bottom:6px"><tr>'
-        . '<td style="vertical-align:middle">' . $logo . '<div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:6px">' . h((string)$company['name']) . '</div></td>'
-        . '<td style="vertical-align:top;text-align:right"><div style="font-size:20px;font-weight:800;letter-spacing:1px;color:#1e3a8a">FEEDBACK EMAIL THREAD</div>'
-        . '<div style="font-size:12px;color:#64748b;margin-top:2px">Record of correspondence with the customer</div></td>'
-        . '</tr></table>'
-        . '<div style="height:3px;background:#1e3a8a;border-radius:3px;margin:8px 0 18px"></div>'
-        . '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:14px">' . h($subjClean) . '</div>'
-        . $msgCard((string)$company['name'], $companyEmail, $cust, (string)$row['customer_email'], $sentAt, $requestBody, '#1e3a8a')
-        . $msgCard($cust, (string)($row['reply_from'] ?: $row['customer_email']), (string)$company['name'], $companyEmail, $replyAt, $replyParas, '#b45309')
-        . '<div style="font-size:11px;color:#94a3b8;border-top:1px solid #e2e8f0;padding-top:10px;margin-top:4px">This document reproduces the feedback request sent from ' . h($companyEmail) . ' and the reply received from ' . h((string)$row['customer_email']) . ($row['reply_at'] ? ' on ' . h($replyAt) : '') . '.</div>'
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+        . '<body style="margin:0;font-family:Roboto,Arial,Helvetica,sans-serif;background:#f6f8fc">'
+        . '<div style="max-width:760px;margin:0 auto;padding:24px 16px">'
+        . '<div style="background:#fff;border:1px solid #e8eaed;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(60,64,67,.15)">'
+        // toolbar / subject header - like an opened email conversation
+        . '<div style="padding:16px 24px;border-bottom:1px solid #e8eaed">'
+        . '<table style="width:100%;border-collapse:collapse"><tr>'
+        . '<td style="vertical-align:middle"><div style="font-size:20px;color:#202124;font-weight:400">' . h($subjClean) . '</div></td>'
+        . '<td style="vertical-align:middle;text-align:right;white-space:nowrap"><span style="font-size:12px;background:#e8f0fe;color:#1967d2;border-radius:4px;padding:3px 8px;font-weight:500">Inbox</span></td>'
+        . '</tr></table></div>'
+        . $message((string)$company['name'], $companyEmail, $cust, (string)$row['customer_email'], $sentAt, $requestBody, false)
+        . $message($cust, $custEmail, (string)$company['name'], $companyEmail, $replyAt, $replyBody, true)
+        . '</div>'
         . '</div></body></html>';
+}
+
+/* Renders the natural email thread to a PDF file (used to attach the real
+ * exchange to the dispute evidence pack). Returns null unless the customer
+ * genuinely replied - nothing is produced for a request with no reply. */
+function feedback_thread_document(array $company, array $order, array $link): ?array {
+    $cid = (int)$company['id']; $uid = (string)$order['uid'];
+    $row = feedback_get($cid, $uid);
+    if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return null;
+    $ex = db()->prepare('SELECT doc_number FROM documents WHERE order_uid=? AND company_id=? AND type="feedback_thread" LIMIT 1');
+    $ex->execute([$uid, $cid]); $drow = $ex->fetch();
+    $no = $drow['doc_number'] ?? next_doc_number($cid, 'feedback_thread');
+    $path = docs_dir() . '/' . $uid . '-feedback_thread.pdf';
+    if (!render_pdf_to_file(feedback_thread_html($company, $order, $row), $path)) return null;
+    if (!$drow) db()->prepare('INSERT INTO documents (order_uid,company_id,type,doc_number,pdf_path,created_at) VALUES (?,?,?,?,?,?)')->execute([$uid, $cid, 'feedback_thread', $no, $path, gmdate('c')]);
+    else db()->prepare('UPDATE documents SET pdf_path=? WHERE order_uid=? AND company_id=? AND type="feedback_thread"')->execute([$path, $uid, $cid]);
+    return ['no' => $no, 'path' => $path];
 }
 
 function feedback_thread_document_available(int $cid, string $uid): bool {
