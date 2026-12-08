@@ -51,6 +51,7 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Made feedback_table_ensure() driver-aware (MySQL AUTO_INCREMENT vs SQLite AUTOINCREMENT) so the feedback feature also works on the user's MySQL production.
 - Verified: authenticated curl + screenshots (dashboard KPIs, /admin/sources table totals $937,803.59, wrapped nav). All pages 200, no backend errors. Test admin removed; DB admins=[admin].
 ## Notes
+- Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
 - MariaDB was installed+used only to load the dump, then stopped; /var/lib/mysql is NOT persistent across pod restarts (not needed - data lives in SQLite now).
 - PHP install and payup.conf live outside /app; a pod restart re-starts BOTH frontend and payup on port 3000 - must `supervisorctl stop frontend` then `start payup`.
