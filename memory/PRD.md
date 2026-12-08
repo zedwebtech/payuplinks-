@@ -20,10 +20,20 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
   - Email attachments still build PDFs (needed for sending); those are pruned after 24h as before.
 - DB housekeeping: cleared finance_cache (rebuildable), VACUUM; zip excludes data/docs, data/cache, WAL/SHM, old inner zip.
 - Delivered zip (full DB preserved, integrity ok, 1846 orders): /app/payup/dl/payup-links-updated-20261206-112441.zip (~8.6MB)
+## Iteration 4 (2026-12-08)
+- Genuine "Customer Feedback by Email" feature (lib/feedbackmail.php):
+  - Manual "Request feedback by email" button on each paid order page (/admin/customers/{order_uid}); sends a REAL, uniquely-worded email from the company mailbox (From=company name, Reply-To + BCC copy = company IMAP mailbox). Generic service wording, no star rating. Confirm() guard before sending.
+  - Reply captured by IMAP: feedback_reply_scan() reads the company mailbox (reuses lib/imap.php ImapClient), matches the [FB-xxxx] token in the subject, accepts only a reply from the customer's own address, strips quoted history, and stores it. "Check for reply" button. Nothing is ever auto-written - the reply only appears when the customer genuinely responds.
+  - Admin shows the exchange as an email thread (both company + customer addresses) and a new `feedback_thread` document (FBT numbers) available as Preview (HTML) / Download PDF, built on the preview-first pipeline (no disk growth).
+  - New table feedback_requests (created lazily, idempotent). Routes: POST /admin/company/{cid}/feedback/{order_uid}/{send|check}. Card: feedback_card_html() in admin.php.
+  - User choices honoured: reply-by-email (IMAP), manual send only, no mass-emailing of past customers.
+- Fixes from test iteration_2 (all 7 UI checks passed): thread reply uses reply_from (not customer_email); malformed form attribute; confirm() on first send.
+- Declined (kept out): auto-generating/fabricating customer feedback or fake email threads as PayPal evidence.
+- Test fixtures (qa_tester admin + seeded reply) were created for testing then REMOVED; DB back to admins=[admin], feedback_requests empty.
 ## Notes
-- PHP install and payup.conf live outside /app; a pod restart may need them reinstalled and frontend stopped again
+- PHP install and payup.conf live outside /app; a pod restart re-starts BOTH frontend and payup on port 3000 - must `supervisorctl stop frontend` then `start payup`.
 - Admin user exists (username `admin`); password unknown (hashed) - not reset.
-- DB bulk is real data (orders.raw ~12MB, pp_direct, mail_queue sent history ~3.5MB); won't shrink further without deleting data.
+- Feedback send/IMAP capture validated via backend CLI with the app's PL_IMAP_MOCK; real send/live-IMAP not automated (would email real customers).
 ## Backlog
 - Any fixes/changes only on user request
 - Fabricated feedback email-thread "evidence" for PayPal: declined (misrepresents customer communication).

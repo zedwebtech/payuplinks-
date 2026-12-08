@@ -1,0 +1,39 @@
+{
+  "summary": "Frontend/UI test of the PayUp (PHP) 'Customer Feedback by Email' feature plus two regressions, run as qa_tester against the preview URL. All 7 requested checks pass. No email-sending or mailbox buttons were clicked.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "feedback_card_html (Request feedback by email)", "issue": "The first-send button (feedback-request-btn) has no confirm() dialog, but Re-send does. One accidental click sends a real email to the customer. Consider adding a confirmation.", "selector": "[data-testid=feedback-request-btn]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Customer page > Documents", "issues": ["The main 'Receipt PDF' and 'Invoice PDF' links now open an HTML preview (correct), but their labels still say 'PDF' and carry a download arrow. Rename them to 'Receipt' and 'Invoice' to match the other preview links."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: add a confirm() to the first 'Request feedback by email' submit",
+    "Optional: relabel the 'Receipt PDF' and 'Invoice PDF' preview buttons",
+    "Optional: in controllers/admin.php line ~3597, add the missing space between action=\"...\" and onsubmit= (a minor HTML parse error that browsers tolerate)"
+  ],
+  "critical_code_review_comments": [
+    "admin.php ~3597: '<form method=\"post\" action=\"'.$sendUrl.'\"onsubmit=...' has no whitespace between the attributes. Browsers tolerate it, but the HTML is invalid.",
+    "feedback_thread_html shows the reply sender as row.customer_email, not row.reply_from. If the customer replies from a different address, the thread document would show the wrong From address. The card itself uses reply_from.",
+    "controllers/admin.php is 6649 lines and should be split into modules."
+  ],
+  "verified": [
+    "qa_tester login redirects to /admin",
+    "/admin/customers/9c9f82c63deb594a: customer-feedback-email card, feedback-reply 'Reply received from jamesedwardjoshua13@gmail.com' with the reply text, feedback-thread-preview (target=_blank) and feedback-thread-dl links; no request/resend/check buttons in this state",
+    "Preview thread opens a new tab: HTML (text/html), 'FEEDBACK EMAIL THREAD', a message from COTECH MEDIA LLC <bill@cotechmedia.com> to James Joshua <jamesedwardjoshua13@gmail.com>, and the reply in the reverse direction",
+    "feedback_thread?dl=1 returns 200 application/pdf, attachment COT-FBT-000001.pdf",
+    "/admin/customers/561e6756a573ee58: the card shows a visible 'Request feedback by email' button with the recipient hint; no reply or preview links (button NOT clicked)",
+    "customer-doc-authorization returns text/html; customer-doc-authorization-dl returns application/pdf",
+    "Public success page for order 56a664aa6052e7e3 shows 'Payment Successful!' with no 'Signed Payment Authorization' text, authorization-section or authorization link; the /authorization?order=... route returns 404"
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "100% (7/7)"},
+  "seed_data_creation": "None. No data created or modified, and no emails sent.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PHP app at /app/payup. Login qa_tester / QaTest!2026. Never click feedback-request-btn, feedback-resend-btn or feedback-check-btn. Use page.request.get with the logged-in session to check the doc Content-Types."
+}

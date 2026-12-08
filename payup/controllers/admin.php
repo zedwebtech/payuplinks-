@@ -3565,7 +3565,7 @@ function feedback_card_html(array $company, array $o): string {
         if (!$hasEmail) {
             $h .= '<p class="text-xs text-slate-400" data-testid="feedback-no-email">No valid customer email on file, so a request cannot be sent.</p>';
         } else {
-            $h .= '<form method="post" action="'.$sendUrl.'">'.csrf_field();
+            $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a real feedback-request email to '.h($custEmail).' now?\')">'.csrf_field();
             $h .= '<button type="submit" data-testid="feedback-request-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; Request feedback by email</button>';
             $h .= '</form>';
             $h .= '<p class="text-[11px] text-slate-400 mt-1.5">Sends to <b>'.h($custEmail).'</b>, reply-to and a copy go to your company mailbox.</p>';
@@ -3594,7 +3594,7 @@ function feedback_card_html(array $company, array $o): string {
         $h .= '<div class="mt-3 flex flex-wrap gap-2">';
         if ($box) $h .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="feedback-check-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
         else $h .= '<p class="text-[11px] text-rose-500">No mailbox configured for this company, so replies cannot be read automatically.</p>';
-        if ($hasEmail) $h .= '<form method="post" action="'.$sendUrl.'"onsubmit="return confirm(\'Send the feedback request to this customer again?\')">'.csrf_field().'<button type="submit" data-testid="feedback-resend-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#9993;&#65039; Re-send request</button></form>';
+        if ($hasEmail) $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send the feedback request to this customer again?\')">'.csrf_field().'<button type="submit" data-testid="feedback-resend-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#9993;&#65039; Re-send request</button></form>';
         $h .= '</div>';
     }
     $h .= '</div>';

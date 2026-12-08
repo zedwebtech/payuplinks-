@@ -302,7 +302,7 @@ function feedback_thread_html(array $company, array $order, array $row): string 
         . '<div style="height:3px;background:#1e3a8a;border-radius:3px;margin:8px 0 18px"></div>'
         . '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:14px">' . h($subjClean) . '</div>'
         . $msgCard((string)$company['name'], $companyEmail, $cust, (string)$row['customer_email'], $sentAt, $requestBody, '#1e3a8a')
-        . $msgCard($cust, (string)$row['customer_email'], (string)$company['name'], $companyEmail, $replyAt, $replyParas, '#b45309')
+        . $msgCard($cust, (string)($row['reply_from'] ?: $row['customer_email']), (string)$company['name'], $companyEmail, $replyAt, $replyParas, '#b45309')
         . '<div style="font-size:11px;color:#94a3b8;border-top:1px solid #e2e8f0;padding-top:10px;margin-top:4px">This document reproduces the feedback request sent from ' . h($companyEmail) . ' and the reply received from ' . h((string)$row['customer_email']) . ($row['reply_at'] ? ' on ' . h($replyAt) : '') . '.</div>'
         . '</div></body></html>';
 }
