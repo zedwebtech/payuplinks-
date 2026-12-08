@@ -308,6 +308,11 @@ function admin_route(array $seg, string $method): void {
             case 'customer':
                 if (($seg[5] ?? '') === 'senddocs' && $method === 'POST') { admin_customer_send_docs($company, (string)($seg[4] ?? '')); return; }
                 admin_customer_detail($company, (string)($seg[4] ?? '')); return;
+            case 'feedback':
+                $fouid = (string)($seg[4] ?? ''); $faction = (string)($seg[5] ?? '');
+                if ($faction === 'send' && $method === 'POST') { admin_feedback_send($company, $fouid); return; }
+                if ($faction === 'check' && $method === 'POST') { admin_feedback_check($company, $fouid); return; }
+                break;
             case 'txn':
                 if (($seg[5] ?? '') === 'verify' && $method === 'POST') { admin_txn_verify($company, (string)($seg[4] ?? '')); return; }
                 admin_txn_detail($company, (string)($seg[4] ?? '')); return;
@@ -3477,7 +3482,7 @@ function admin_apikeys_test(): void {
 
 /* ---------------- Document (invoice / receipt) PDF download ---------------- */
 function admin_doc_download(array $company, string $uid, string $type): void {
-    $type = in_array($type, ['invoice','receipt','authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment'], true) ? $type : 'receipt';
+    $type = in_array($type, ['invoice','receipt','authorization','feedback','feedback_letter','dispute','supplier','txninfo','fulfillment','feedback_thread'], true) ? $type : 'receipt';
     $cid = (int)$company['id'];
     $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
     $os->execute([$uid, $cid]);
@@ -3508,6 +3513,92 @@ function admin_doc_download(array $company, string $uid, string $type): void {
     header('Content-Length: '.strlen($pdf));
     echo $pdf;
     exit;
+}
+
+/* Send a real feedback-request email to this order's customer (manual action). */
+function admin_feedback_send(array $company, string $uid): void {
+    csrf_check();
+    $cid = (int)$company['id'];
+    $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
+    $os->execute([$uid, $cid]);
+    $order = $os->fetch();
+    $back = $order ? '/admin/company/'.$cid.'/customer/'.rawurlencode((string)$order['customer_email']) : '/admin/company/'.$cid.'/customers';
+    if (!$order) { flash_set('error', 'Order not found.'); redirect('/admin/company/'.$cid.'/customers'); }
+    $r = feedback_request_send($company, $order);
+    if ($r['ok']) flash_set('success', !empty($r['resent']) ? 'Feedback request re-sent to the customer by email.' : 'Feedback request emailed to the customer. Their reply will appear here once they respond.');
+    else flash_set('error', 'Could not send: '.$r['error']);
+    redirect($back.'#feedback-'.h($uid));
+}
+
+/* Read the company mailbox and capture any genuine customer reply for this order. */
+function admin_feedback_check(array $company, string $uid): void {
+    csrf_check();
+    $cid = (int)$company['id'];
+    $os = db()->prepare('SELECT * FROM orders WHERE uid=? AND company_id=? LIMIT 1');
+    $os->execute([$uid, $cid]);
+    $order = $os->fetch();
+    $back = $order ? '/admin/company/'.$cid.'/customer/'.rawurlencode((string)$order['customer_email']) : '/admin/company/'.$cid.'/customers';
+    $r = feedback_reply_scan($company);
+    if (!$r['ok']) flash_set('error', 'Could not check for replies: '.$r['error']);
+    elseif ((int)($r['captured'] ?? 0) > 0) flash_set('success', $r['captured'].' customer repl'.($r['captured'] === 1 ? 'y' : 'ies').' captured from your mailbox.');
+    else flash_set('success', 'Mailbox checked - no new customer reply yet.');
+    redirect($back.'#feedback-'.h($uid));
+}
+
+/* The "Customer Feedback (Email)" card on a customer/order page: request a real
+ * feedback email, then show the genuine reply (pulled from the mailbox) as a
+ * thread. Shows nothing fabricated - the reply area stays empty until the
+ * customer actually responds. */
+function feedback_card_html(array $company, array $o): string {
+    $cid = (int)$company['id']; $uid = (string)$o['uid'];
+    $row = feedback_get($cid, $uid);
+    $custEmail = trim((string)($o['customer_email'] ?? ''));
+    $hasEmail = filter_var($custEmail, FILTER_VALIDATE_EMAIL) !== false;
+    $box = company_imap_configured($cid);
+    $sendUrl = '/admin/company/'.$cid.'/feedback/'.h($uid).'/send';
+    $checkUrl = '/admin/company/'.$cid.'/feedback/'.h($uid).'/check';
+    $h = '<div id="feedback-'.h($uid).'" class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3" data-testid="customer-feedback-email">';
+    $h .= '<p class="text-xs font-bold text-indigo-800 mb-0.5">&#128231; Customer Feedback (Email)</p>';
+    $h .= '<p class="text-[11px] text-slate-500 mb-2">Send a real feedback request from your company mailbox; the customer\'s genuine reply is pulled back from that mailbox and shown here as an email thread.</p>';
+
+    if (!$row) {
+        if (!$hasEmail) {
+            $h .= '<p class="text-xs text-slate-400" data-testid="feedback-no-email">No valid customer email on file, so a request cannot be sent.</p>';
+        } else {
+            $h .= '<form method="post" action="'.$sendUrl.'">'.csrf_field();
+            $h .= '<button type="submit" data-testid="feedback-request-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; Request feedback by email</button>';
+            $h .= '</form>';
+            $h .= '<p class="text-[11px] text-slate-400 mt-1.5">Sends to <b>'.h($custEmail).'</b>, reply-to and a copy go to your company mailbox.</p>';
+        }
+        return $h.'</div>';
+    }
+
+    $sentAt = $row['sent_at'] ? date('M j, Y g:i A', strtotime((string)$row['sent_at'])) : '';
+    $hasReply = trim((string)($row['reply_text'] ?? '')) !== '';
+    $h .= '<div class="rounded-lg border border-slate-200 bg-white p-3 text-sm" data-testid="feedback-thread">';
+    $h .= '<div class="text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to '.h($custEmail).'</div>';
+    $subjClean = trim(preg_replace('/\s*\[FB-[A-Z0-9]+\]\s*$/i', '', (string)$row['subject']));
+    $h .= '<div class="font-semibold text-slate-800 mt-1">'.h($subjClean).'</div>';
+    if ($hasReply) {
+        $replyAt = $row['reply_at'] ? date('M j, Y g:i A', strtotime((string)$row['reply_at'])) : '';
+        $snippet = mb_substr(trim((string)$row['reply_text']), 0, 240);
+        $h .= '<div class="mt-3 rounded-lg bg-emerald-50 border border-emerald-200 p-2.5" data-testid="feedback-reply">';
+        $h .= '<div class="text-[11px] font-semibold text-emerald-700">&#10003; Reply received from '.h((string)$row['reply_from']).($replyAt !== '' ? ' &middot; '.h($replyAt) : '').'</div>';
+        $h .= '<div class="text-slate-700 mt-1 whitespace-pre-line">'.h($snippet).(mb_strlen((string)$row['reply_text']) > 240 ? '&hellip;' : '').'</div></div>';
+        $h .= '<div class="mt-3 flex flex-wrap gap-2">';
+        $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread" target="_blank" data-testid="feedback-thread-preview" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-4 py-2">&#128196; Preview thread</a>';
+        $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread?dl=1" data-testid="feedback-thread-dl" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-3 py-2">&#8681; Download PDF</a>';
+        $h .= '</div>';
+    } else {
+        $h .= '<div class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold px-2.5 py-1" data-testid="feedback-awaiting">&#8987; Awaiting customer reply</div>';
+        $h .= '<div class="mt-3 flex flex-wrap gap-2">';
+        if ($box) $h .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="feedback-check-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
+        else $h .= '<p class="text-[11px] text-rose-500">No mailbox configured for this company, so replies cannot be read automatically.</p>';
+        if ($hasEmail) $h .= '<form method="post" action="'.$sendUrl.'"onsubmit="return confirm(\'Send the feedback request to this customer again?\')">'.csrf_field().'<button type="submit" data-testid="feedback-resend-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#9993;&#65039; Re-send request</button></form>';
+        $h .= '</div>';
+    }
+    $h .= '</div>';
+    return $h.'</div>';
 }
 
 /* Bundle ALL of one customer's documents (receipt + invoice + dispute shield +
@@ -5569,6 +5660,7 @@ function admin_customer_detail_page(string $uid, bool $fragment = false): void {
         echo '<div class="flex flex-wrap gap-2">'; foreach ($rvTypes as $rt) echo $docLink($rt, review_pack_titles()[$rt], 'sky'); echo '</div>';
         echo '<p class="text-[10px] text-slate-400 mt-2" data-testid="review-pack-style">Layout: <b>'.h(review_design_families()[company_review_family($cid)]['name']).'</b> - this company\'s own design for its review documents.</p></div>';
         if (!$hasFb) echo '<p class="text-xs text-slate-400 mt-3">Feedback letter &amp; IP report appear once the customer signs the confirmation.</p>';
+        echo feedback_card_html(company_by_id($cid) ?: ['id' => $cid, 'name' => (string)$o['company_name'], 'email' => '', 'slug' => ''], $o);
     }
     if ($ls = link_send_for_order($o)) echo ls_customer_history_html(company_by_id($cid) ?: ['id' => $cid, 'slug' => '', 'name' => $o['company_name']], [$ls], true);
     echo '</div>';

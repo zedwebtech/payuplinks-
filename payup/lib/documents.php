@@ -381,7 +381,7 @@ function company_code_prefix(int $cid): string {
     return str_pad($code, 3, 'X');
 }
 function next_doc_number(int $cid, string $type): string {
-    $t = ['invoice' => 'INV', 'receipt' => 'RCP', 'feedback' => 'FBK', 'feedback_letter' => 'FBL', 'dispute' => 'DSP', 'supplier' => 'SUP', 'txninfo' => 'TXI', 'fulfillment' => 'FUL', 'completion' => 'SCR', 'authorization' => 'AUT'][$type] ?? 'DOC';
+    $t = ['invoice' => 'INV', 'receipt' => 'RCP', 'feedback' => 'FBK', 'feedback_letter' => 'FBL', 'dispute' => 'DSP', 'supplier' => 'SUP', 'txninfo' => 'TXI', 'fulfillment' => 'FUL', 'completion' => 'SCR', 'authorization' => 'AUT', 'feedback_thread' => 'FBT'][$type] ?? 'DOC';
     return company_code_prefix($cid) . '-' . $t . '-' . str_pad((string)doc_counter_next($cid, $type), 6, '0', STR_PAD_LEFT);
 }
 
@@ -497,6 +497,11 @@ function doc_build_html(array $company, array $order, array $link, string $type)
             return ['no' => doc_number_for($cid, $uid, 'authorization'), 'html' => authorization_html($company, $order, $link)];
         case 'dispute':
             return ['no' => doc_number_for($cid, $uid, 'dispute'), 'html' => dispute_html($company, $order, $link)];
+        case 'feedback_thread': {
+            $row = feedback_get($cid, $uid);
+            if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return null; // only once the customer genuinely replied
+            return ['no' => doc_number_for($cid, $uid, 'feedback_thread'), 'html' => feedback_thread_html($company, $order, $row)];
+        }
         case 'feedback':
             if (trim((string)($order['feedback_text'] ?? '')) === '' && trim((string)($order['feedback_meta'] ?? '')) === '') return null;
             return ['no' => doc_number_for($cid, $uid, 'feedback'), 'html' => feedback_html($company, $order, $link)];

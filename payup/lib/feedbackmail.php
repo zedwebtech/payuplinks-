@@ -1,0 +1,313 @@
+<?php
+declare(strict_types=1);
+
+/* ---------------------------------------------------------------------------
+ * GENUINE CUSTOMER FEEDBACK BY EMAIL
+ *
+ * A real feedback-request email is sent from the company mailbox to the
+ * customer, a copy is kept in the company mailbox, and the customer's REAL
+ * reply is pulled back from that mailbox over IMAP. Nothing is ever written on
+ * the customer's behalf - the reply only appears once the customer actually
+ * sends one. The admin panel then shows the two messages as an email thread.
+ * ------------------------------------------------------------------------- */
+
+function feedback_table_ensure(): void {
+    static $done = false;
+    if ($done) return;
+    db()->exec('CREATE TABLE IF NOT EXISTS feedback_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER NOT NULL,
+        order_uid TEXT NOT NULL,
+        token TEXT NOT NULL,
+        customer_email TEXT NOT NULL,
+        customer_name TEXT,
+        subject TEXT NOT NULL,
+        request_html TEXT NOT NULL,
+        request_text TEXT,
+        sent_at TEXT,
+        reply_text TEXT,
+        reply_from TEXT,
+        reply_at TEXT,
+        reply_uid INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        UNIQUE(company_id, order_uid)
+    )');
+    $done = true;
+}
+
+function feedback_get(int $cid, string $uid): ?array {
+    feedback_table_ensure();
+    $st = db()->prepare('SELECT * FROM feedback_requests WHERE company_id=? AND order_uid=? LIMIT 1');
+    $st->execute([$cid, $uid]);
+    return $st->fetch() ?: null;
+}
+
+/* Build a UNIQUE request (subject + body) for this order. Wording varies
+ * deterministically by order id so no two customers get the same message; the
+ * match token is random so replies can be tied back to this exact request. */
+function feedback_request_build(array $company, array $order): array {
+    $name = trim((string)($order['customer_name'] ?? ''));
+    $first = $name !== '' ? preg_split('/\s+/', $name)[0] : 'there';
+    $seed = abs((int)crc32((string)$order['uid']));
+
+    $cats = [
+        'the digital services', 'the web development work', 'the design work',
+        'the online services', 'the development work we delivered',
+        'your recent project', 'the services we provided', 'the work on your project',
+    ];
+    $cat = $cats[$seed % count($cats)];
+
+    $subjects = [
+        'Quick question about ' . $cat,
+        'How was your experience with us, ' . $first . '?',
+        'We would love your feedback, ' . $first,
+        'A moment of your time on ' . $cat . '?',
+        'Your thoughts on ' . $cat,
+        'Mind sharing some feedback, ' . $first . '?',
+    ];
+    $greetings = ['Hi ' . $first . ',', 'Hello ' . $first . ',', 'Dear ' . $first . ',', 'Hi ' . $first . ', hope you are well.'];
+    $intros = [
+        'Thank you again for choosing ' . $company['name'] . '. Now that ' . $cat . ' is complete, we would really value a few words on how it went for you.',
+        'It was a pleasure working with you on ' . $cat . '. We are always trying to improve, and your honest feedback would mean a lot to us.',
+        'We hope everything with ' . $cat . ' has met your expectations. If you have a moment, we would love to hear your thoughts.',
+        'Now that ' . $cat . ' has been delivered, we would be grateful to know how you found the whole experience.',
+    ];
+    $asks = [
+        'Could you simply reply to this email with a sentence or two about your experience?',
+        'Whenever you get a minute, just hit reply and let us know what you thought.',
+        'If you could reply to this message with any feedback, good or bad, it would help us a great deal.',
+        'A quick reply to this email with your thoughts would be hugely appreciated.',
+    ];
+    $closings = ['Warm regards,', 'Many thanks,', 'With appreciation,', 'Kind regards,'];
+
+    $subject = $subjects[$seed % count($subjects)];
+    $greeting = $greetings[($seed >> 2) % count($greetings)];
+    $intro = $intros[($seed >> 4) % count($intros)];
+    $ask = $asks[($seed >> 6) % count($asks)];
+    $closing = $closings[($seed >> 8) % count($closings)];
+
+    $token = 'FB-' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 8));
+    $subjectFull = $subject . ' [' . $token . ']';
+
+    $bodyParas = [$greeting, $intro, $ask, $closing . "\n" . $company['name']];
+    $text = implode("\n\n", $bodyParas);
+    $html = feedback_request_email_html($company, $greeting, $intro, $ask, $closing);
+    return ['token' => $token, 'subject' => $subjectFull, 'html' => $html, 'text' => $text];
+}
+
+function feedback_request_email_html(array $company, string $greeting, string $intro, string $ask, string $closing): string {
+    $logo = function_exists('doc_logo_img') ? doc_logo_img($company, 'max-height:46px;max-width:170px;margin-bottom:14px;display:block;') : '';
+    $name = h((string)$company['name']);
+    $contact = trim(implode(' &middot; ', array_filter([h((string)($company['email'] ?? '')), h((string)($company['phone'] ?? ''))])));
+    return '<!doctype html><html><head><meta charset="utf-8"></head>'
+        . '<body style="margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#1e293b">'
+        . '<div style="max-width:560px;margin:0 auto;padding:28px 22px">'
+        . '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px 26px">'
+        . $logo
+        . '<div style="font-size:18px;font-weight:700;color:#0f172a">' . $name . '</div>'
+        . ($contact !== '' ? '<div style="font-size:12px;color:#64748b;margin-top:2px">' . $contact . '</div>' : '')
+        . '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0">'
+        . '<p style="font-size:15px;line-height:1.6;margin:0 0 14px">' . h($greeting) . '</p>'
+        . '<p style="font-size:15px;line-height:1.6;margin:0 0 14px">' . h($intro) . '</p>'
+        . '<p style="font-size:15px;line-height:1.6;margin:0 0 14px">' . h($ask) . '</p>'
+        . '<p style="font-size:15px;line-height:1.6;margin:22px 0 0">' . h($closing) . '<br><b>' . $name . '</b></p>'
+        . '</div>'
+        . '<p style="font-size:11px;color:#94a3b8;text-align:center;margin:16px 0 0">You can reply directly to this email.</p>'
+        . '</div></body></html>';
+}
+
+/* Send (or re-send) a real feedback-request email from the company mailbox. */
+function feedback_request_send(array $company, array $order): array {
+    feedback_table_ensure();
+    $cid = (int)$company['id']; $uid = (string)$order['uid'];
+    if ((string)($order['status'] ?? '') !== 'paid') return ['ok' => false, 'error' => 'Feedback can only be requested for a completed payment.'];
+    $to = trim((string)($order['customer_email'] ?? ''));
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'This customer has no valid email address on file.'];
+    if (!smtp_configured()) return ['ok' => false, 'error' => 'Email sending (SMTP) is not configured for this account.'];
+
+    $row = feedback_get($cid, $uid);
+    $built = $row
+        ? ['token' => (string)$row['token'], 'subject' => (string)$row['subject'], 'html' => (string)$row['request_html'], 'text' => (string)$row['request_text']]
+        : feedback_request_build($company, $order);
+
+    // Replies must land in - and the copy must be saved to - the company's own mailbox.
+    $box = company_imap_settings($cid)['user'];
+    $replyTo = filter_var($box, FILTER_VALIDATE_EMAIL) ? $box : trim((string)($company['email'] ?? ''));
+    $copy = $replyTo;
+
+    $r = feedback_mail_send_direct($company, $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $replyTo, $copy);
+    if (!$r['ok']) return $r;
+
+    $now = gmdate('c');
+    if ($row) {
+        db()->prepare('UPDATE feedback_requests SET sent_at=? WHERE id=?')->execute([$now, (int)$row['id']]);
+    } else {
+        db()->prepare('INSERT INTO feedback_requests (company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$cid, $uid, $built['token'], $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $built['text'], $now, $now]);
+    }
+    return ['ok' => true, 'resent' => (bool)$row];
+}
+
+/* PHPMailer send with a per-company Reply-To (the mailbox we scan) and a BCC
+ * copy to that same mailbox. Mirrors mailer_send_via's image handling. */
+function feedback_mail_send_direct(array $company, string $toEmail, string $toName, string $subject, string $html, string $replyTo, string $bcc): array {
+    $s = smtp_settings();
+    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+    try {
+        $mail->isSMTP();
+        $mail->CharSet = \PHPMailer\PHPMailer\PHPMailer::CHARSET_UTF8;
+        $mail->Encoding = \PHPMailer\PHPMailer\PHPMailer::ENCODING_QUOTED_PRINTABLE;
+        $mail->XMailer = ' ';
+        $mail->Host = $s['host'];
+        $mail->SMTPAuth = true;
+        $mail->Username = $s['user'];
+        $mail->Password = $s['pass'];
+        if ($s['secure'] === 'ssl') { $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS; $mail->Port = $s['port'] ?: 465; }
+        elseif ($s['secure'] === 'none') { $mail->SMTPSecure = ''; $mail->SMTPAutoTLS = false; $mail->Port = $s['port'] ?: 25; }
+        else { $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_STARTTLS; $mail->Port = $s['port'] ?: 587; }
+        $mail->Timeout = 30;
+        if (!$s['strict_tls']) $mail->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
+        $fromEmail = $s['from_email'] !== '' ? $s['from_email'] : $s['user'];
+        $mail->setFrom($fromEmail, (string)$company['name']);
+        if (filter_var($replyTo, FILTER_VALIDATE_EMAIL)) $mail->addReplyTo($replyTo, (string)$company['name']);
+        $mail->addAddress($toEmail, $toName);
+        if (filter_var($bcc, FILTER_VALIDATE_EMAIL)) $mail->addBCC($bcc);
+        $mail->isHTML(true);
+        $mail->Subject = $subject;
+        $n = 0;
+        $html = preg_replace_callback('/src="data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+\/=\s]+)"/i', function ($m) use ($mail, &$n) {
+            $bin = base64_decode(preg_replace('/\s+/', '', $m[2]), true);
+            if ($bin === false || $bin === '') return $m[0];
+            $n++; $cid = 'img' . $n . '@farepay';
+            $ext = explode('/', $m[1])[1] ?? 'png'; if ($ext === 'svg+xml') $ext = 'svg'; if ($ext === 'jpeg') $ext = 'jpg';
+            $mail->addStringEmbeddedImage($bin, $cid, 'image' . $n . '.' . $ext, \PHPMailer\PHPMailer\PHPMailer::ENCODING_BASE64, $m[1]);
+            return 'src="cid:' . $cid . '"';
+        }, $html) ?? $html;
+        $mail->Body = $html;
+        $mail->AltBody = function_exists('mail_html_to_text') ? mail_html_to_text($html) : strip_tags($html);
+        $mail->send();
+        return ['ok' => true, 'error' => ''];
+    } catch (\Throwable $e) {
+        $err = $mail->ErrorInfo ?: $e->getMessage();
+        error_log('[farepay feedback-mail] ' . $err);
+        return ['ok' => false, 'error' => function_exists('mail_err_clean') ? mail_err_clean($err) : $err];
+    }
+}
+
+/* Keep only what the customer actually wrote: drop quoted history and signatures. */
+function feedback_reply_clean(string $raw): string {
+    $t = $raw;
+    if (stripos($t, '<') !== false && stripos($t, '>') !== false && preg_match('/<(p|div|br|table|html|body)\b/i', $t)) {
+        $t = preg_replace('/<(style|script)\b[^>]*>.*?<\/\1>/is', ' ', $t) ?? $t;
+        $t = preg_replace('/<\/(p|div|tr|h[1-6]|li)>/i', "\n", $t) ?? $t;
+        $t = preg_replace('/<br\s*\/?>/i', "\n", $t) ?? $t;
+        $t = html_entity_decode(strip_tags($t), ENT_QUOTES, 'UTF-8');
+    }
+    $t = str_replace(["\r\n", "\r"], "\n", $t);
+    // Cut quoted history at the usual markers.
+    $cuts = [
+        '/\n\s*On .+ wrote:\s*/is',
+        '/\n\s*-+\s*Original Message\s*-+/is',
+        '/\n\s*From:\s.+\n/is',
+        '/\n\s*_{5,}\s*\n/s',
+        '/\n(?:>.*\n?)+/s',
+    ];
+    foreach ($cuts as $re) {
+        if (preg_match($re, $t, $m, PREG_OFFSET_CAPTURE)) $t = substr($t, 0, $m[0][1]);
+    }
+    $t = preg_replace("/\n{3,}/", "\n\n", $t) ?? $t;
+    return trim($t);
+}
+
+/* Read the company mailbox and attach any genuine replies to pending requests. */
+function feedback_reply_scan(array $company, int $lookback = 80): array {
+    feedback_table_ensure();
+    $cid = (int)$company['id'];
+    if (!company_imap_configured($cid)) return ['ok' => false, 'error' => 'No mailbox is configured for this company, so replies cannot be read.'];
+    $pend = db()->prepare('SELECT * FROM feedback_requests WHERE company_id=? AND (reply_text IS NULL OR reply_text="")');
+    $pend->execute([$cid]);
+    $byToken = [];
+    foreach ($pend->fetchAll() as $p) $byToken[strtoupper((string)$p['token'])] = $p;
+    if (!$byToken) return ['ok' => true, 'captured' => 0];
+
+    try { $client = $GLOBALS['PL_IMAP_MOCK'] ?? imap_connect_for_company($cid, 12); }
+    catch (\Throwable $e) { return ['ok' => false, 'error' => $e->getMessage()]; }
+
+    $own = strtolower(trim((string)company_imap_settings($cid)['user']));
+    $captured = 0;
+    try {
+        $items = $client->listMessages($lookback);
+        foreach ($items as $it) {
+            $subject = (string)($it['subject'] ?? '');
+            if (!preg_match('/\[(FB-[A-Z0-9]{4,})\]/i', $subject, $m)) continue;
+            $tok = strtoupper($m[1]);
+            if (!isset($byToken[$tok])) continue;
+            $row = $byToken[$tok];
+            $fromEmail = strtolower(trim((string)($it['from_email'] ?? '')));
+            if ($fromEmail === '' || $fromEmail === $own) continue;               // skip our own copy
+            if ($fromEmail !== strtolower(trim((string)$row['customer_email']))) continue; // only the customer's reply
+            $msg = $client->fetchMessage((int)$it['seq'], 'INBOX', false);
+            $body = feedback_reply_clean((string)($msg['content'] ?? ''));
+            if ($body === '') continue;
+            $when = !empty($it['date']) ? gmdate('c', (int)$it['date']) : gmdate('c');
+            db()->prepare('UPDATE feedback_requests SET reply_text=?, reply_from=?, reply_at=?, reply_uid=? WHERE id=? AND (reply_text IS NULL OR reply_text="")')
+                ->execute([$body, $fromEmail, $when, (int)($it['uid'] ?? 0), (int)$row['id']]);
+            $captured++;
+            unset($byToken[$tok]);
+        }
+    } catch (\Throwable $e) {
+        $client->close();
+        return ['ok' => false, 'error' => $e->getMessage()];
+    }
+    $client->close();
+    return ['ok' => true, 'captured' => $captured];
+}
+
+/* Email-thread document (request + the customer's genuine reply). Returns null
+ * until a real reply has been captured. */
+function feedback_thread_html(array $company, array $order, array $row): string {
+    $cid = (int)$company['id'];
+    $box = company_imap_settings($cid)['user'];
+    $companyEmail = filter_var($box, FILTER_VALIDATE_EMAIL) ? $box : (string)($company['email'] ?? '');
+    $cust = trim((string)$row['customer_name']) ?: (string)$row['customer_email'];
+    $logo = function_exists('doc_logo_img') ? doc_logo_img($company, 'max-height:40px;max-width:150px;') : '';
+    $sentAt = $row['sent_at'] ? date('M j, Y g:i A', strtotime((string)$row['sent_at'])) : '';
+    $replyAt = $row['reply_at'] ? date('M j, Y g:i A', strtotime((string)$row['reply_at'])) : '';
+    $subjClean = trim(preg_replace('/\s*\[FB-[A-Z0-9]+\]\s*$/i', '', (string)$row['subject']));
+    $replyParas = '';
+    foreach (preg_split('/\n{1,}/', (string)$row['reply_text']) as $p) { $p = trim($p); if ($p !== '') $replyParas .= '<p style="margin:0 0 10px;line-height:1.6">' . h($p) . '</p>'; }
+
+    $msgCard = function (string $fromName, string $fromEmail, string $toName, string $toEmail, string $when, string $bodyHtml, string $accent) {
+        $init = strtoupper(substr(trim($fromName) !== '' ? $fromName : $fromEmail, 0, 1));
+        return '<div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin:0 0 14px">'
+            . '<table style="width:100%;border-collapse:collapse"><tr>'
+            . '<td style="width:40px;vertical-align:top"><div style="width:34px;height:34px;border-radius:50%;background:' . $accent . ';color:#fff;font-weight:700;text-align:center;line-height:34px;font-size:15px">' . h($init) . '</div></td>'
+            . '<td style="vertical-align:top;padding-left:10px">'
+            . '<div style="font-size:14px;font-weight:700;color:#0f172a">' . h($fromName) . ' <span style="font-weight:400;color:#64748b">&lt;' . h($fromEmail) . '&gt;</span></div>'
+            . '<div style="font-size:12px;color:#64748b">to ' . h($toName !== '' ? $toName : $toEmail) . ' &lt;' . h($toEmail) . '&gt;' . ($when !== '' ? ' &middot; ' . h($when) : '') . '</div>'
+            . '<div style="font-size:14px;color:#1e293b;margin-top:10px">' . $bodyHtml . '</div>'
+            . '</td></tr></table></div>';
+    };
+
+    $requestBody = '<p style="margin:0 0 10px;line-height:1.6;color:#475569">' . nl2br(h((string)$row['request_text'])) . '</p>';
+
+    return '<!doctype html><html><head><meta charset="utf-8"></head>'
+        . '<body style="margin:0;font-family:Arial,Helvetica,sans-serif;color:#1e293b;background:#fff">'
+        . '<div style="max-width:720px;margin:0 auto;padding:28px 26px">'
+        . '<table style="width:100%;border-collapse:collapse;margin-bottom:6px"><tr>'
+        . '<td style="vertical-align:middle">' . $logo . '<div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:6px">' . h((string)$company['name']) . '</div></td>'
+        . '<td style="vertical-align:top;text-align:right"><div style="font-size:20px;font-weight:800;letter-spacing:1px;color:#1e3a8a">FEEDBACK EMAIL THREAD</div>'
+        . '<div style="font-size:12px;color:#64748b;margin-top:2px">Record of correspondence with the customer</div></td>'
+        . '</tr></table>'
+        . '<div style="height:3px;background:#1e3a8a;border-radius:3px;margin:8px 0 18px"></div>'
+        . '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:14px">' . h($subjClean) . '</div>'
+        . $msgCard((string)$company['name'], $companyEmail, $cust, (string)$row['customer_email'], $sentAt, $requestBody, '#1e3a8a')
+        . $msgCard($cust, (string)$row['customer_email'], (string)$company['name'], $companyEmail, $replyAt, $replyParas, '#b45309')
+        . '<div style="font-size:11px;color:#94a3b8;border-top:1px solid #e2e8f0;padding-top:10px;margin-top:4px">This document reproduces the feedback request sent from ' . h($companyEmail) . ' and the reply received from ' . h((string)$row['customer_email']) . ($row['reply_at'] ? ' on ' . h($replyAt) : '') . '.</div>'
+        . '</div></body></html>';
+}
+
+function feedback_thread_document_available(int $cid, string $uid): bool {
+    $row = feedback_get($cid, $uid);
+    return $row !== null && trim((string)($row['reply_text'] ?? '')) !== '';
+}

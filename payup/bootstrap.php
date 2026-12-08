@@ -71,6 +71,7 @@ require_once __DIR__ . '/lib/autofeedback.php';
 require_once __DIR__ . '/lib/reports.php';
 require_once __DIR__ . '/lib/push.php';
 require_once __DIR__ . '/lib/chargeback_mail.php';
+require_once __DIR__ . '/lib/feedbackmail.php';
 require_once __DIR__ . '/lib/cbalerts.php';
 require_once __DIR__ . '/lib/cb911.php';
 require_once __DIR__ . '/lib/ppsdk.php';
