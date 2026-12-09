@@ -80,6 +80,16 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Per-table no-data-loss check staged-vs-live: all 27 tables identical row counts. Archive re-verified after zipping: integrity ok, paid 1045, portal cust 1074.
 - DELIVERED zip (served statically by router.php from the app root /dl/): /dl/payup-links-updated-20261208-223949-17615cc7.zip -> https://zip-preview-44--0eqyoykq.preview.emergentagent.com/dl/payup-links-updated-20261208-223949-17615cc7.zip (HTTP 200, 8,376,058 bytes, application/zip). Includes iterations 8-11 code (date filter, staff feedback, feedback timelines/dropdowns, green-on-reply, edit-email).
 
+## Iteration 13 (2026-12-08)
+- Dispute Shield now attaches EXACTLY ONE customer-feedback document, per the user's rule:
+  * Genuine feedback EMAIL THREAD (FeedbackEmailThread) is attached ONLY when the customer actually replied AND the request was sent to the order's ORIGINAL email (not a manually edited/corrected address). In that case the auto-generated feedback letter is NOT attached.
+  * Otherwise (email was edited before sending, OR no genuine reply) the previously auto-generated feedback LETTER (Feedback-xxx.pdf) is attached, and the genuine thread is NOT.
+- New feedback_requests.email_edited flag (0/1): set to 1 in feedback_request_send() when the admin used "Edit email & send" with an address that differed from the order's original customer email (once edited, stays edited). Migrated via feedback_table_ensure() ALTER TABLE ADD COLUMN (SQLite + MySQL).
+- New helper feedback_thread_pack_eligible($cid,$uid) = has genuine reply AND email_edited=0. Applied in BOTH dispute-pack builders: order_doc_attachments() (lib/documents.php) and the admin "email all customer documents" bundle (controllers/admin.php ~3862). IP-Report (device/IP evidence) is unchanged and still included.
+- Admin UI feedback thread preview/download are UNCHANGED (edit doesn't hide the thread from the panel, only from the dispute pack).
+- Verified via CLI across 3 states: (reply,not-edited)->FeedbackEmailThread only; (reply,EDITED)->Feedback letter only; (no reply)->Feedback letter only. Exactly one feedback doc each time. Test residue reverted by restoring the live DB from the delivered zip's pristine copy (orders 1972, portal cust 1074, integrity ok).
+- NOTE: the delivered iter-12 zip (/dl/payup-links-updated-20261208-223949-17615cc7.zip) predates this iteration-13 code - rebuild the zip before uploading if this rule is needed on the domain.
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.

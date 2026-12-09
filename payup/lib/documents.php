@@ -1288,8 +1288,16 @@ function order_doc_attachments(array $company, array $order, array $link, string
     if (($p = doc_file((string)($order['invoice_pdf'] ?? ''))) !== '') $atts[] = ['path' => $p, 'name' => 'Invoice-' . ($invNo ?: $tag) . '.pdf'];
     if ($disp = dispute_document($company, $order, $link)) $atts[] = ['path' => $disp['path'], 'name' => 'DisputeShield-' . $tag . '.pdf'];
     if ($fb = feedback_document($company, $order, $link)) $atts[] = ['path' => $fb['path'], 'name' => 'IP-Report-' . $tag . '.pdf'];
-    if ($fbl = feedback_letter_document($company, $order, $link)) $atts[] = ['path' => $fbl['path'], 'name' => 'Feedback-' . $tag . '.pdf'];
-    if (function_exists('feedback_thread_document') && ($ft = feedback_thread_document($company, $order, $link))) $atts[] = ['path' => $ft['path'], 'name' => 'FeedbackEmailThread-' . $tag . '.pdf'];
+    // Exactly ONE customer-feedback document goes into the dispute pack:
+    //  - the GENUINE email thread when the customer actually replied AND the
+    //    request was sent to the order's ORIGINAL email (not a manually edited one);
+    //  - otherwise the previously auto-generated feedback letter (if any).
+    $useThread = function_exists('feedback_thread_pack_eligible') && feedback_thread_pack_eligible((int)$company['id'], (string)$order['uid']);
+    if ($useThread && function_exists('feedback_thread_document') && ($ft = feedback_thread_document($company, $order, $link))) {
+        $atts[] = ['path' => $ft['path'], 'name' => 'FeedbackEmailThread-' . $tag . '.pdf'];
+    } elseif ($fbl = feedback_letter_document($company, $order, $link)) {
+        $atts[] = ['path' => $fbl['path'], 'name' => 'Feedback-' . $tag . '.pdf'];
+    }
     if ($au = authorization_document($company, $order, $link)) $atts[] = ['path' => $au['path'], 'name' => 'PaymentAuthorization-' . $tag . '.pdf'];
     $names = ['supplier' => 'SupplierInfo', 'txninfo' => 'TransactionInfo', 'fulfillment' => 'ProofOfFulfillment'];
     foreach (review_pack_types($order) as $t) if ($d = paypal_review_document($company, $order, $link, $t)) $atts[] = ['path' => $d['path'], 'name' => $names[$t] . '-' . $tag . '.pdf'];

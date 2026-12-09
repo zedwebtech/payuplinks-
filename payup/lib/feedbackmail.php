@@ -53,6 +53,17 @@ function feedback_table_ensure(): void {
             UNIQUE(company_id, order_uid)
         )');
     }
+    // Added later: 1 when the request was sent to a MANUALLY EDITED address.
+    // The genuine email thread is then NOT eligible for the dispute pack.
+    try {
+        $cols = [];
+        if (function_exists('db_is_mysql') && db_is_mysql()) {
+            foreach (db()->query('SHOW COLUMNS FROM feedback_requests')->fetchAll(PDO::FETCH_ASSOC) as $c) $cols[] = $c['Field'];
+        } else {
+            foreach (db()->query('PRAGMA table_info(feedback_requests)')->fetchAll(PDO::FETCH_ASSOC) as $c) $cols[] = $c['name'];
+        }
+        if (!in_array('email_edited', $cols, true)) db()->exec('ALTER TABLE feedback_requests ADD COLUMN email_edited INTEGER DEFAULT 0');
+    } catch (Throwable $e) { /* best effort */ }
     $done = true;
 }
 
@@ -204,19 +215,23 @@ function feedback_request_send(array $company, array $order, string $emailOverri
     $r = feedback_mail_send_direct($company, $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $replyTo, $copy);
     if (!$r['ok']) return $r;
 
+    // Did this send change the address away from the order's original customer?
+    $edited = ($override !== '' && strcasecmp($to, trim((string)($order['customer_email'] ?? ''))) !== 0) ? 1 : 0;
     // Only after a successful send: correct the order's address so the fix sticks and the reply matches.
-    if ($override !== '' && strcasecmp($to, trim((string)($order['customer_email'] ?? ''))) !== 0) {
+    if ($edited) {
         db()->prepare('UPDATE orders SET customer_email=? WHERE uid=? AND company_id=?')->execute([$to, $uid, $cid]);
     }
 
     $now = gmdate('c');
     if ($row) {
-        db()->prepare('UPDATE feedback_requests SET sent_at=?, customer_email=? WHERE id=?')->execute([$now, $to, (int)$row['id']]);
+        // Once edited, stays edited (the reply may come from a different person than the order's customer).
+        db()->prepare('UPDATE feedback_requests SET sent_at=?, customer_email=?, email_edited=CASE WHEN email_edited=1 OR ?=1 THEN 1 ELSE 0 END WHERE id=?')
+            ->execute([$now, $to, $edited, (int)$row['id']]);
     } else {
-        db()->prepare('INSERT INTO feedback_requests (company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            ->execute([$cid, $uid, $built['token'], $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $built['text'], $now, $now]);
+        db()->prepare('INSERT INTO feedback_requests (company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,created_at,email_edited) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$cid, $uid, $built['token'], $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $built['text'], $now, $now, $edited]);
     }
-    return ['ok' => true, 'resent' => (bool)$row, 'to' => $to];
+    return ['ok' => true, 'resent' => (bool)$row, 'to' => $to, 'edited' => (bool)$edited];
 }
 
 /* PHPMailer send with a per-company Reply-To (the mailbox we scan) and a BCC
@@ -424,4 +439,13 @@ function feedback_thread_document(array $company, array $order, array $link): ?a
 function feedback_thread_document_available(int $cid, string $uid): bool {
     $row = feedback_get($cid, $uid);
     return $row !== null && trim((string)($row['reply_text'] ?? '')) !== '';
+}
+
+/* The genuine email thread may enter the dispute pack ONLY when the customer
+ * actually replied AND the request went to the order's original address (not a
+ * manually edited one). Otherwise the auto-generated feedback letter is used. */
+function feedback_thread_pack_eligible(int $cid, string $uid): bool {
+    $row = feedback_get($cid, $uid);
+    if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return false;
+    return (int)($row['email_edited'] ?? 0) === 0;
 }

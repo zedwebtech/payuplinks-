@@ -3860,7 +3860,10 @@ function admin_customer_send_docs(array $company, string $email): void {
         if (($p = doc_file((string)($o['invoice_pdf'] ?? ''))) !== '') $atts[] = ['path'=>$p, 'name'=>'Invoice-'.$tag.'.pdf'];
         if ($disp = dispute_document($company, $o, $link)) $atts[] = ['path'=>$disp['path'], 'name'=>'DisputeShield-'.$tag.'.pdf'];
         if ($fb = feedback_document($company, $o, $link)) $atts[] = ['path'=>$fb['path'], 'name'=>'IP-Report-'.$tag.'.pdf'];
-        if ($fbl = feedback_letter_document($company, $o, $link)) $atts[] = ['path'=>$fbl['path'], 'name'=>'Feedback-'.$tag.'.pdf'];
+        // One customer-feedback doc only: genuine thread when the customer replied to the
+        // ORIGINAL address (not an edited one), otherwise the auto-generated letter.
+        if (feedback_thread_pack_eligible((int)$company['id'], $uid) && function_exists('feedback_thread_document') && ($ft = feedback_thread_document($company, $o, $link))) $atts[] = ['path'=>$ft['path'], 'name'=>'FeedbackEmailThread-'.$tag.'.pdf'];
+        elseif ($fbl = feedback_letter_document($company, $o, $link)) $atts[] = ['path'=>$fbl['path'], 'name'=>'Feedback-'.$tag.'.pdf'];
     }
 
     // Every copy: the company's own email + the SMTP/admin mailbox (and the "send copies to" address).

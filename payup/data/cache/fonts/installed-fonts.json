@@ -7,5 +7,11 @@
     },
     "signaturefont": {
         "normal": "signaturefont_normal_25fcc46c0d903c34df54c5aea0a64686"
+    },
+    "playfairdisplay": {
+        "normal": "playfairdisplay_normal_b60fa73c5eb539a474caaa29b9d2a4b1"
+    },
+    "sigf-cookie": {
+        "normal": "sigf_cookie_normal_9232aaf7f0394c9a6cda4fe10e8b5ec9"
     }
 }
