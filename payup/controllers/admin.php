@@ -251,7 +251,9 @@ function admin_route(array $seg, string $method): void {
                 if (($seg[4] ?? '') === 'bankauto' && $method === 'POST') { admin_company_bankauto($company); return; }
                 if (in_array($_GET['view'] ?? '', ['withdrawals', 'sent'], true)) { admin_company_finance_money($company, (string)$_GET['view']); return; }
                 admin_company_finance($company); return;
-            case 'chargebacks': admin_company_chargebacks($company); return;
+            case 'chargebacks':
+                if (($seg[4] ?? '') === 'fee' && $method === 'POST') { admin_company_chargeback_fee_save($company); return; }
+                admin_company_chargebacks($company); return;
             case 'protection': if ($method==='POST') { admin_cba_setup_save($company); return; } break;
             case 'edit':      if ($method==='POST') { admin_company_edit($company); return; } break;
             case 'delete':    if ($method==='POST') { admin_company_delete($company); return; } break;
@@ -1098,8 +1100,9 @@ function admin_dashboard_section(): void {
         . '</a>';
     echo $kpi('Paid Transactions', number_format($txnCount), 'Avg. <b class="text-slate-700">'.h(money($avg)).'</b>', '#0ea5e9', '&#9989;', 'kpi-paid-txns');
     echo $kpi('Approval Rate', $approval.'%', $failed.' failed &middot; '.$pending.' pending', $approval >= 60 ? '#f59e0b' : '#ef4444', '&#128202;', 'kpi-approval');
+    $cbFees = chargeback_fees_total();
     $cbSub = $cbCount > 0
-        ? '<b class="text-slate-700">'.h(money($cbSum)).'</b> &middot; <span class="text-rose-600 font-semibold">manage &rarr;</span>'
+        ? '<b class="text-slate-700">'.h(money($cbSum)).'</b>'.($cbFees > 0.004 ? ' + <b class="text-rose-600">'.h(money($cbFees)).'</b> fees' : '').' &middot; <span class="text-rose-600 font-semibold">manage &rarr;</span>'
         : 'All clear';
     echo '<a href="/admin/chargebacks" data-testid="kpi-chargebacks-link">'
         . $kpi('Chargebacks', number_format($cbCount), $cbSub, '#ef4444', '&#9888;&#65039;', 'kpi-chargebacks')
@@ -1987,6 +1990,32 @@ function cb_company_view_switch(int $cid, string $active): string {
     return '<div class="inline-flex flex-wrap gap-1 p-1 rounded-2xl bg-slate-100 mb-5" data-testid="company-cb-view-switch"><a href="/admin/company/'.$cid.'/chargebacks" class="'.$cls($active === 'review').'" data-testid="company-cb-view-review">&#128202; All cases &amp; documents &middot; 12 months</a><a href="/admin/company/'.$cid.'/chargebacks?view=respond" class="'.$cls($active === 'list').'" data-testid="company-cb-view-list">&#9888;&#65039; Respond &amp; alert settings</a></div>';
 }
 
+/* Chargeback (dispute) fee charged by the processor for EACH chargeback. Per
+ * company, falling back to a global default. PayPal's standard dispute fee is
+ * $20; set each company's real processor fee here so the balance maths match. */
+function company_chargeback_fee(int $cid): float {
+    $v = setting_get($cid, 'chargeback_fee', null);
+    if ($v === null || trim((string)$v) === '') $v = global_get('chargeback_fee', '20');
+    return max(0.0, round((float)$v, 2));
+}
+
+/* Total chargeback fees deducted = each company's fee x its number of chargebacks. */
+function chargeback_fees_total(?int $cid = null): float {
+    $w = $cid !== null ? " AND company_id=".(int)$cid : "";
+    $rows = db()->query("SELECT company_id, COUNT(*) n FROM orders WHERE status='disputed'$w GROUP BY company_id")->fetchAll();
+    $sum = 0.0; foreach ($rows as $r) $sum += company_chargeback_fee((int)$r['company_id']) * (int)$r['n'];
+    return round($sum, 2);
+}
+
+function admin_company_chargeback_fee_save(array $company): void {
+    csrf_check();
+    $cid = (int)$company['id'];
+    $fee = round((float)($_POST['chargeback_fee'] ?? 0), 2);
+    if ($fee < 0 || $fee > 1000) { flash_set('error', 'Enter a chargeback fee between 0 and 1000.'); }
+    else { setting_set($cid, 'chargeback_fee', number_format($fee, 2, '.', '')); flash_set('success', 'Chargeback fee set to '.money($fee).' per dispute.'); }
+    redirect('/admin/company/'.$cid.'/chargebacks?view=respond');
+}
+
 function admin_company_chargebacks(array $company): void {
     dispute_backfill_opened_dates();
     $cid = (int)$company['id'];
@@ -2011,12 +2040,23 @@ function admin_company_chargebacks(array $company): void {
     echo cb_company_view_switch($cid, 'list');
     echo chargeback_alert_html($cid);
 
+    $cbFee = company_chargeback_fee($cid);
+    $feeTotal = round($cbFee * count($rows), 2);
+    $offBal = round($total + $feeTotal, 2);
     $ext = db()->query("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status<>'RESOLVED' THEN 1 ELSE 0 END),0) open_n, COALESCE(SUM(CASE WHEN status<>'RESOLVED' THEN amount ELSE 0 END),0) open_amt FROM paypal_disputes WHERE company_id=$cid AND COALESCE(order_uid,'')=''")->fetch();
-    echo '<div class="grid grid-cols-1 sm:grid-cols-' . ((int)$ext['n'] > 0 ? '3' : '2') . ' gap-4 mb-6">';
-    echo stat_card('Open chargebacks on ' . brand_name() . ' sales', (string)count($rows), count($rows) > 0 ? 'rose' : 'emerald');
-    echo stat_card('Their disputed amount', money($total), count($rows) > 0 ? 'rose' : 'emerald');
-    if ((int)$ext['n'] > 0) echo '<a href="#pp-unmatched-table" data-testid="cb-outside-farepay-card" class="block bg-white rounded-2xl border border-slate-100 shadow-sm p-5 hover:border-rose-200"><p class="text-xs font-semibold text-slate-400 uppercase">Cases on direct PayPal payments</p><p class="mt-1 text-2xl font-extrabold text-rose-600">' . (int)$ext['n'] . '</p><p class="text-[11px] text-slate-400">' . (int)$ext['open_n'] . ' open &middot; ' . h(money((float)$ext['open_amt'])) . ' &middot; not deducted from ' . brand_name() . ' revenue</p></a>';
+    echo '<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4" data-testid="cb-summary">';
+    echo stat_card('Chargebacks on ' . brand_name() . ' sales', (string)count($rows), count($rows) > 0 ? 'rose' : 'emerald');
+    echo stat_card('Amount deducted', money($total), count($rows) > 0 ? 'rose' : 'emerald');
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 pl-stat pl-t-rose" data-testid="cb-fee-card"><p class="text-xs font-semibold text-slate-400 uppercase">Chargeback fees deducted</p><p class="mt-1 text-xl sm:text-2xl font-extrabold break-words text-rose-600">'.h(money($feeTotal)).'</p><p class="mt-0.5 text-[11px] text-slate-400">'.count($rows).' &times; '.h(money($cbFee)).' per dispute</p></div>';
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 pl-stat pl-t-rose" data-testid="cb-offbalance-card"><p class="text-xs font-semibold text-slate-400 uppercase">Total off your balance</p><p class="mt-1 text-xl sm:text-2xl font-extrabold break-words text-rose-600">'.h(money($offBal)).'</p><p class="mt-0.5 text-[11px] text-slate-400">amount + chargeback fees</p></div>';
     echo '</div>';
+    // Set the real processor/PayPal dispute fee so the balance maths match.
+    echo '<form method="post" action="/admin/company/'.$cid.'/chargebacks/fee" class="flex flex-wrap items-end gap-2 mb-6 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3" data-testid="cb-fee-form">'.csrf_field();
+    echo '<div><label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Chargeback fee per dispute</label><div class="flex items-center gap-1"><span class="text-slate-400 text-sm">$</span><input type="number" step="0.01" min="0" max="1000" name="chargeback_fee" value="'.h(number_format($cbFee, 2, '.', '')).'" data-testid="cb-fee-input" class="w-28 rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-brand-500"></div></div>';
+    echo '<button class="rounded-lg bg-slate-900 text-white text-xs font-bold px-4 py-2 hover:bg-slate-700" data-testid="cb-fee-save">Save fee</button>';
+    echo '<span class="text-[11px] text-slate-400 flex-1 min-w-[200px]">PayPal&rsquo;s standard dispute fee is <b>$20</b>. Set your processor&rsquo;s real fee so &ldquo;total off your balance&rdquo; matches PayPal. Checking PayPal updates the case status automatically.</span>';
+    echo '</form>';
+    if ((int)$ext['n'] > 0) { echo '<div class="mb-6"><a href="#pp-unmatched-table" data-testid="cb-outside-farepay-card" class="block bg-white rounded-2xl border border-slate-100 shadow-sm p-5 hover:border-rose-200"><p class="text-xs font-semibold text-slate-400 uppercase">Cases on direct PayPal payments</p><p class="mt-1 text-2xl font-extrabold text-rose-600">' . (int)$ext['n'] . '</p><p class="text-[11px] text-slate-400">' . (int)$ext['open_n'] . ' open &middot; ' . h(money((float)$ext['open_amt'])) . ' &middot; not deducted from ' . brand_name() . ' revenue</p></a></div>'; }
 
     echo pp_monitor_panel($cid);
     echo '<div data-testid="company-chargebacks">';

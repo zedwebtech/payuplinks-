@@ -103,6 +103,13 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Verified via QA staff (company 537, prefix 10) + a chargeback fixture: banner "1 chargeback on your sales", masked email pa***@gmail.com, Net business $7,799.46 "after -$268.56 fees · -$641.98 chargebacks", Chargebacks KPI 1 "-$641.98 deducted", no won/lost text, no full email leak. DB restored from pre-test backup (order back to paid, staff_users=0, portal cust 1086, integrity ok).
 - NOTE: delivered iter-14 zip predates this - rebuild before uploading if staff chargeback alerts are needed on the domain.
 
+## Iteration 16 (2026-12-09)
+- Admin chargebacks now account for a CHARGEBACK FEE deducted per dispute (PayPal standard = $20). New company_chargeback_fee($cid) (setting 'chargeback_fee', per-company, global default 20) + chargeback_fees_total(?$cid) (fee x #disputes). admin_company_chargeback_fee_save() route at /admin/company/{cid}/chargebacks/fee.
+- Company Chargebacks (respond view) summary rebuilt to a 4-card "clear picture": Chargebacks count · Amount deducted · Chargeback fees deducted (N x $fee) · Total off your balance (amount + fees). Plus an inline editable "Chargeback fee per dispute" form (default $20) so the real processor fee can be set to match PayPal's balance; note clarifies "Check PayPal now" syncs real case status.
+- Dashboard Chargebacks KPI sub now shows "$amount + $fees fees · manage →" (verified: 38 · $20,207.58 + $760.00 fees).
+- Verified on company 2: 16 chargebacks · $7,403.53 amount · $320.00 fees (16x$20) · $7,723.53 off balance; fee-save persisted end-to-end then cleared. Revenue KPIs ($95,267.38 month, 1,086 portal customers) left unchanged. DB restored pristine (admins=[admin], no fee overrides, integrity ok).
+- NOTE: delivered iter-14 zip predates iter 15-16 - rebuild before uploading.
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
