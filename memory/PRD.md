@@ -90,6 +90,13 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Verified via CLI across 3 states: (reply,not-edited)->FeedbackEmailThread only; (reply,EDITED)->Feedback letter only; (no reply)->Feedback letter only. Exactly one feedback doc each time. Test residue reverted by restoring the live DB from the delivered zip's pristine copy (orders 1972, portal cust 1074, integrity ok).
 - NOTE: the delivered iter-12 zip (/dl/payup-links-updated-20261208-223949-17615cc7.zip) predates this iteration-13 code - rebuild the zip before uploading if this rule is needed on the domain.
 
+## Iteration 14 (2026-12-09)
+- Imported the user's newest MySQL dump (payup-links-database-20261209-080611.sql) into preview SQLite via scripts/import_mysql_dump.php; REINDEX+VACUUM; integrity ok.
+- Verified against target: Portal Customers = 1086 (EXACT). orders=1987, paid=1057, companies=10, pp_direct=1053. Revenue This Month (combined) $95,267.38, All-Time $930,175.48. Dashboard screenshot confirmed 1,086 portal customers + $95,267.38.
+- Fixed the recurring port-3000 conflict: the default `frontend` (craco) had grabbed :3000 so `payup` went FATAL. Stopped `frontend`, freed the port, started `payup` -> RUNNING, login + dashboard render fine. (frontend must stay STOPPED while payup serves.)
+- Built fresh FULL zip from the LIVE DB (incl. iterations 8-13 code): dropped finance_cache, journal_mode=DELETE, integrity ok, per-table no-loss check = 0 diffs (paid 1057, portal cust 1086). Ships code+vendor+assets+views + data/paylink.sqlite + data/secret.key + database/db.config.php.example; NO real db.config.php; excludes node_modules/caches/docs/WAL.
+- DELIVERED zip: /dl/payup-links-updated-20261209-081028-eb33c41d.zip -> https://zip-preview-44--0eqyoykq.preview.emergentagent.com/dl/payup-links-updated-20261209-081028-eb33c41d.zip (HTTP 200, 8,402,543 bytes). Old dl zips removed.
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
