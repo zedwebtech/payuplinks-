@@ -498,8 +498,8 @@ function doc_build_html(array $company, array $order, array $link, string $type)
         case 'dispute':
             return ['no' => doc_number_for($cid, $uid, 'dispute'), 'html' => dispute_html($company, $order, $link)];
         case 'feedback_thread': {
-            $row = feedback_get($cid, $uid);
-            if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return null; // only once the customer genuinely replied
+            $row = feedback_thread_row($cid, $uid, (int)($_GET['fid'] ?? 0));
+            if (!$row) return null; // only once the customer genuinely replied
             return ['no' => doc_number_for($cid, $uid, 'feedback_thread'), 'html' => feedback_thread_html($company, $order, $row)];
         }
         case 'feedback':
@@ -1227,7 +1227,7 @@ function dispute_html(array $company, array $order, array $link): string {
  * latest captured data). */
 function dispute_document(array $company, array $order, array $link): ?array {
     $cid = (int)$company['id']; $uid = (string)$order['uid'];
-    if (!in_array((string)$order['status'], ['paid', 'disputed'], true)) return null;
+    if (!in_array((string)$order['status'], ['paid', 'disputed', 'refunded', 'partially_refunded'], true)) return null;
     $ex = db()->prepare('SELECT doc_number FROM documents WHERE order_uid=? AND company_id=? AND type="dispute" LIMIT 1');
     $ex->execute([$uid, $cid]); $row = $ex->fetch();
     $no = $row['doc_number'] ?? next_doc_number($cid, 'dispute');

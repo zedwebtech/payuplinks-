@@ -31,7 +31,8 @@ function feedback_table_ensure(): void {
             reply_at VARCHAR(40),
             reply_uid INT DEFAULT 0,
             created_at VARCHAR(40) NOT NULL,
-            UNIQUE KEY uq_fbreq (company_id, order_uid)
+            email_edited INT DEFAULT 0,
+            INDEX idx_fbreq (company_id, order_uid)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
     } else {
         db()->exec('CREATE TABLE IF NOT EXISTS feedback_requests (
@@ -50,7 +51,7 @@ function feedback_table_ensure(): void {
             reply_at TEXT,
             reply_uid INTEGER DEFAULT 0,
             created_at TEXT NOT NULL,
-            UNIQUE(company_id, order_uid)
+            email_edited INTEGER DEFAULT 0
         )');
     }
     // Added later: 1 when the request was sent to a MANUALLY EDITED address.
@@ -64,14 +65,85 @@ function feedback_table_ensure(): void {
         }
         if (!in_array('email_edited', $cols, true)) db()->exec('ALTER TABLE feedback_requests ADD COLUMN email_edited INTEGER DEFAULT 0');
     } catch (Throwable $e) { /* best effort */ }
+    feedback_table_allow_many();
     $done = true;
+    feedback_repair_edited_emails();
 }
 
+/* Older installs allowed ONE request per order (unique key); now an order can be
+ * asked for feedback several times, so that key is replaced by a plain index. */
+function feedback_table_allow_many(): void {
+    try {
+        if (function_exists('db_is_mysql') && db_is_mysql()) {
+            if (db()->query("SHOW INDEX FROM feedback_requests WHERE Key_name='uq_fbreq'")->fetch()) db()->exec('ALTER TABLE feedback_requests DROP INDEX uq_fbreq');
+            if (!db()->query("SHOW INDEX FROM feedback_requests WHERE Key_name='idx_fbreq'")->fetch()) db()->exec('ALTER TABLE feedback_requests ADD INDEX idx_fbreq (company_id, order_uid)');
+            return;
+        }
+        $sql = (string)db()->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='feedback_requests'")->fetchColumn();
+        if (stripos($sql, 'UNIQUE') !== false) {
+            $cols = 'id,company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,reply_text,reply_from,reply_at,reply_uid,created_at,email_edited';
+            db()->beginTransaction();
+            db()->exec('CREATE TABLE feedback_requests_new (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, order_uid TEXT NOT NULL, token TEXT NOT NULL, customer_email TEXT NOT NULL, customer_name TEXT, subject TEXT NOT NULL, request_html TEXT NOT NULL, request_text TEXT, sent_at TEXT, reply_text TEXT, reply_from TEXT, reply_at TEXT, reply_uid INTEGER DEFAULT 0, created_at TEXT NOT NULL, email_edited INTEGER DEFAULT 0)');
+            db()->exec("INSERT INTO feedback_requests_new ($cols) SELECT $cols FROM feedback_requests");
+            db()->exec('DROP TABLE feedback_requests');
+            db()->exec('ALTER TABLE feedback_requests_new RENAME TO feedback_requests');
+            db()->commit();
+        }
+        db()->exec('CREATE INDEX IF NOT EXISTS idx_fbreq ON feedback_requests (company_id, order_uid)');
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) db()->rollBack();
+        error_log('[farepay feedback schema] ' . $e->getMessage());
+    }
+}
+
+/* One-time fix: an earlier version overwrote the ORDER's email when a feedback
+ * request was sent to an edited address. Restore the original address (the one
+ * the customer's receipt was emailed to) so documents keep the real email. */
+function feedback_repair_edited_emails(): void {
+    try {
+        if (setting_get(0, 'fb_email_repair_v1') === '1') return;
+        $rows = db()->query('SELECT f.company_id, f.order_uid, f.customer_email FROM feedback_requests f JOIN orders o ON o.uid=f.order_uid AND o.company_id=f.company_id WHERE f.email_edited=1 AND LOWER(o.customer_email)=LOWER(f.customer_email)')->fetchAll();
+        $mq = db()->prepare("SELECT to_email FROM mail_queue WHERE thread_key=? AND subject LIKE 'Your receipt from%' ORDER BY id ASC LIMIT 1");
+        foreach ($rows as $r) {
+            $mq->execute(['order-' . $r['order_uid']]);
+            $orig = trim((string)($mq->fetchColumn() ?: ''));
+            if ($orig !== '' && filter_var($orig, FILTER_VALIDATE_EMAIL) && strcasecmp($orig, (string)$r['customer_email']) !== 0) {
+                db()->prepare('UPDATE orders SET customer_email=? WHERE uid=? AND company_id=?')->execute([$orig, $r['order_uid'], (int)$r['company_id']]);
+            }
+        }
+        setting_set(0, 'fb_email_repair_v1', '1');
+    } catch (Throwable $e) { error_log('[farepay feedback repair] ' . $e->getMessage()); }
+}
+
+/* Latest feedback request for an order (an order may have several). */
 function feedback_get(int $cid, string $uid): ?array {
+    $all = feedback_all($cid, $uid);
+    return $all[0] ?? null;
+}
+
+/* Every feedback request sent for an order, newest first. */
+function feedback_all(int $cid, string $uid): array {
     feedback_table_ensure();
-    $st = db()->prepare('SELECT * FROM feedback_requests WHERE company_id=? AND order_uid=? LIMIT 1');
+    $st = db()->prepare('SELECT * FROM feedback_requests WHERE company_id=? AND order_uid=? ORDER BY id DESC');
     $st->execute([$cid, $uid]);
-    return $st->fetch() ?: null;
+    return $st->fetchAll() ?: [];
+}
+
+function feedback_has_reply(?array $row): bool {
+    return $row !== null && trim((string)($row['reply_text'] ?? '')) !== '';
+}
+
+/* The replied request to show as THE thread: prefer one sent to the order's
+ * original address (dispute-pack eligible), else the latest replied one. */
+function feedback_thread_row(int $cid, string $uid, int $fid = 0): ?array {
+    $any = null;
+    foreach (feedback_all($cid, $uid) as $r) {
+        if (!feedback_has_reply($r)) continue;
+        if ($fid > 0) { if ((int)$r['id'] === $fid) return $r; continue; }
+        if ((int)($r['email_edited'] ?? 0) === 0) return $r;
+        $any = $any ?? $r;
+    }
+    return $any;
 }
 
 /* Milestones of ONE feedback request, built only from what really happened:
@@ -189,20 +261,25 @@ function feedback_request_email_html(array $company, string $greeting, string $i
         . '</div></body></html>';
 }
 
-/* Send (or re-send) a real feedback-request email from the company mailbox.
- * $emailOverride (admin only) lets the sender correct the customer's address
- * before sending - the order and the feedback record are updated to match. */
+/* Send a real feedback-request email from the company mailbox. Re-sends the
+ * pending request to the same address, otherwise starts a new request, so an
+ * order can be asked for feedback as many times as needed. $emailOverride (admin
+ * only) sends to a corrected address WITHOUT changing the order's own email. */
 function feedback_request_send(array $company, array $order, string $emailOverride = ''): array {
     feedback_table_ensure();
     $cid = (int)$company['id']; $uid = (string)$order['uid'];
-    if ((string)($order['status'] ?? '') !== 'paid') return ['ok' => false, 'error' => 'Feedback can only be requested for a completed payment.'];
+    if (!in_array((string)($order['status'] ?? ''), ['paid', 'disputed', 'refunded', 'partially_refunded'], true)) return ['ok' => false, 'error' => 'Feedback can only be requested for a completed payment.'];
     $override = trim($emailOverride);
     if ($override !== '' && !filter_var($override, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'That email address is not valid.'];
-    $to = $override !== '' ? $override : trim((string)($order['customer_email'] ?? ''));
+    $orig = trim((string)($order['customer_email'] ?? ''));
+    $to = $override !== '' ? $override : $orig;
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return ['ok' => false, 'error' => 'This customer has no valid email address on file.'];
     if (!smtp_configured()) return ['ok' => false, 'error' => 'Email sending (SMTP) is not configured for this account.'];
 
-    $row = feedback_get($cid, $uid);
+    $row = null;
+    foreach (feedback_all($cid, $uid) as $r) {
+        if (!feedback_has_reply($r) && strcasecmp((string)$r['customer_email'], $to) === 0) { $row = $r; break; }
+    }
     $built = $row
         ? ['token' => (string)$row['token'], 'subject' => (string)$row['subject'], 'html' => (string)$row['request_html'], 'text' => (string)$row['request_text']]
         : feedback_request_build($company, $order);
@@ -210,23 +287,14 @@ function feedback_request_send(array $company, array $order, string $emailOverri
     // Replies must land in - and the copy must be saved to - the company's own mailbox.
     $box = company_imap_settings($cid)['user'];
     $replyTo = filter_var($box, FILTER_VALIDATE_EMAIL) ? $box : trim((string)($company['email'] ?? ''));
-    $copy = $replyTo;
 
-    $r = feedback_mail_send_direct($company, $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $replyTo, $copy);
+    $r = feedback_mail_send_direct($company, $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $replyTo, $replyTo);
     if (!$r['ok']) return $r;
 
-    // Did this send change the address away from the order's original customer?
-    $edited = ($override !== '' && strcasecmp($to, trim((string)($order['customer_email'] ?? ''))) !== 0) ? 1 : 0;
-    // Only after a successful send: correct the order's address so the fix sticks and the reply matches.
-    if ($edited) {
-        db()->prepare('UPDATE orders SET customer_email=? WHERE uid=? AND company_id=?')->execute([$to, $uid, $cid]);
-    }
-
+    $edited = strcasecmp($to, $orig) !== 0 ? 1 : 0;
     $now = gmdate('c');
     if ($row) {
-        // Once edited, stays edited (the reply may come from a different person than the order's customer).
-        db()->prepare('UPDATE feedback_requests SET sent_at=?, customer_email=?, email_edited=CASE WHEN email_edited=1 OR ?=1 THEN 1 ELSE 0 END WHERE id=?')
-            ->execute([$now, $to, $edited, (int)$row['id']]);
+        db()->prepare('UPDATE feedback_requests SET sent_at=? WHERE id=?')->execute([$now, (int)$row['id']]);
     } else {
         db()->prepare('INSERT INTO feedback_requests (company_id,order_uid,token,customer_email,customer_name,subject,request_html,request_text,sent_at,created_at,email_edited) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
             ->execute([$cid, $uid, $built['token'], $to, (string)($order['customer_name'] ?? ''), $built['subject'], $built['html'], $built['text'], $now, $now, $edited]);
@@ -237,6 +305,7 @@ function feedback_request_send(array $company, array $order, string $emailOverri
 /* PHPMailer send with a per-company Reply-To (the mailbox we scan) and a BCC
  * copy to that same mailbox. Mirrors mailer_send_via's image handling. */
 function feedback_mail_send_direct(array $company, string $toEmail, string $toName, string $subject, string $html, string $replyTo, string $bcc): array {
+    if (isset($GLOBALS['PL_MAIL_MOCK'])) return ['ok' => true, 'error' => ''];
     $s = smtp_settings();
     $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     try {
@@ -424,8 +493,8 @@ function feedback_thread_html(array $company, array $order, array $row): string 
  * genuinely replied - nothing is produced for a request with no reply. */
 function feedback_thread_document(array $company, array $order, array $link): ?array {
     $cid = (int)$company['id']; $uid = (string)$order['uid'];
-    $row = feedback_get($cid, $uid);
-    if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return null;
+    $row = feedback_thread_row($cid, $uid);
+    if (!$row) return null;
     $ex = db()->prepare('SELECT doc_number FROM documents WHERE order_uid=? AND company_id=? AND type="feedback_thread" LIMIT 1');
     $ex->execute([$uid, $cid]); $drow = $ex->fetch();
     $no = $drow['doc_number'] ?? next_doc_number($cid, 'feedback_thread');
@@ -437,15 +506,13 @@ function feedback_thread_document(array $company, array $order, array $link): ?a
 }
 
 function feedback_thread_document_available(int $cid, string $uid): bool {
-    $row = feedback_get($cid, $uid);
-    return $row !== null && trim((string)($row['reply_text'] ?? '')) !== '';
+    return feedback_thread_row($cid, $uid) !== null;
 }
 
 /* The genuine email thread may enter the dispute pack ONLY when the customer
- * actually replied AND the request went to the order's original address (not a
+ * actually replied to a request sent to the order's ORIGINAL address (not a
  * manually edited one). Otherwise the auto-generated feedback letter is used. */
 function feedback_thread_pack_eligible(int $cid, string $uid): bool {
-    $row = feedback_get($cid, $uid);
-    if (!$row || trim((string)($row['reply_text'] ?? '')) === '') return false;
-    return (int)($row['email_edited'] ?? 0) === 0;
+    $row = feedback_thread_row($cid, $uid);
+    return $row !== null && (int)($row['email_edited'] ?? 0) === 0;
 }

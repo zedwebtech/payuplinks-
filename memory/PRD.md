@@ -124,3 +124,12 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 ## Backlog
 - Any fixes/changes only on user request
 - Fabricated feedback email-thread "evidence" for PayPal: declined (misrepresents customer communication).
+
+## 2026-12-09 (evening) - Bug fixes + DB update
+- Chargeback (disputed) / refunded sales now keep ALL documents on the All Customers detail page (receipt, invoice, authorization, feedback, IP report, dispute shield, review pack, feedback card); "Email all documents" includes them too.
+- Feedback "Edit email & send" no longer changes the order's email - only that request goes to the typed address (flagged "edited address - not in dispute pack").
+- Request feedback / Check for reply / Edit email & send are always available; an order can be asked for feedback many times (feedback_requests unique key removed - auto-migrated on SQLite & MySQL; each request listed as its own collapsible thread). Staff view same, emails masked.
+- One-time repair (setting fb_email_repair_v1): restores order emails previously overwritten by an edited feedback send, using the receipt email in mail_queue (thread_key order-<uid>). Fixed Les & Cecilia Lopez -> lopezles@sbcglobal.net.
+- feedback_requests added to mysql_table_defs so Backup SQL exports now include feedback threads.
+- Imported payup-links-database-20261209-195532.sql: 1,103 portal customers, 1,075 paid, PayPal Direct 1,053.
+- ZIP: /dl/payup-links-updated-20261209-200435-207c3eb2.zip (diffs 0, integrity ok, no db.config.php).

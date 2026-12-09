@@ -3764,8 +3764,8 @@ function admin_feedback_send(array $company, string $uid): void {
     if (!$order) { flash_set('error', 'Order not found.'); redirect('/admin/company/'.$cid.'/customers'); }
     $override = trim((string)($_POST['email'] ?? ''));
     $r = feedback_request_send($company, $order, $override);
-    $dest = $r['ok'] ? (string)($r['to'] ?? $order['customer_email']) : (string)$order['customer_email'];
-    $back = '/admin/company/'.$cid.'/customer/'.rawurlencode($dest);
+    $dest = (string)($r['to'] ?? $order['customer_email']);
+    $back = '/admin/company/'.$cid.'/customer/'.rawurlencode((string)$order['customer_email']);
     if ($r['ok']) flash_set('success', !empty($r['resent']) ? 'Feedback request re-sent by email to '.$dest.'.' : 'Feedback request emailed to '.$dest.'. Their reply will appear here once they respond.');
     else flash_set('error', 'Could not send: '.$r['error']);
     redirect($back.'#feedback-'.h($uid));
@@ -3786,85 +3786,75 @@ function admin_feedback_check(array $company, string $uid): void {
     redirect($back.'#feedback-'.h($uid));
 }
 
-/* The "Customer Feedback (Email)" card on a customer/order page: request a real
- * feedback email, then show the genuine reply (pulled from the mailbox) as a
- * thread. Shows nothing fabricated - the reply area stays empty until the
- * customer actually responds. */
+/* The "Customer Feedback (Email)" card on a customer/order page. The request
+ * and edit-address controls are ALWAYS available (ask again any time); every
+ * request sent is listed below as its own collapsible thread. Sending to an
+ * edited address never changes the order's own email. Nothing is fabricated -
+ * a reply only appears once the customer genuinely responds. */
 function feedback_card_html(array $company, array $o): string {
     $cid = (int)$company['id']; $uid = (string)$o['uid'];
-    $row = feedback_get($cid, $uid);
+    $rows = feedback_all($cid, $uid);
     $custEmail = trim((string)($o['customer_email'] ?? ''));
     $hasEmail = filter_var($custEmail, FILTER_VALIDATE_EMAIL) !== false;
     $box = company_imap_configured($cid);
     $sendUrl = '/admin/company/'.$cid.'/feedback/'.h($uid).'/send';
     $checkUrl = '/admin/company/'.$cid.'/feedback/'.h($uid).'/check';
-    $row = feedback_get($cid, $uid);
-    $hasReply = $row && trim((string)($row['reply_text'] ?? '')) !== '';
+    $hasReply = false; $pending = false;
+    foreach ($rows as $r) { if (feedback_has_reply($r)) $hasReply = true; else $pending = true; }
     $cardCls = $hasReply ? 'border-emerald-300 bg-emerald-50' : 'border-indigo-100 bg-indigo-50/40';
-    $titleCls = $hasReply ? 'text-emerald-800' : 'text-indigo-800';
     $h = '<div id="feedback-'.h($uid).'" class="mt-4 rounded-xl border '.$cardCls.' p-3" data-testid="customer-feedback-email" data-replied="'.($hasReply ? '1' : '0').'">';
-    $h .= '<p class="text-xs font-bold '.$titleCls.' mb-0.5">'.($hasReply ? '&#9989;' : '&#128231;').' Customer Feedback (Email)'.($hasReply ? ' &middot; <span class="text-emerald-700">reply received</span>' : '').'</p>';
-    $h .= '<p class="text-[11px] text-slate-500 mb-2">Send a real feedback request from your company mailbox; the customer\'s genuine reply is pulled back from that mailbox and shown here as an email thread.</p>';
-
-    // Collapsible "edit the address & send" form (lets you correct a wrong email before sending).
-    $editForm = function (string $label) use ($sendUrl, $custEmail): string {
-        $f = '<details class="mt-2 rounded-lg border border-indigo-200 bg-white" data-testid="feedback-edit">';
-        $f .= '<summary class="list-none cursor-pointer select-none text-[11px] font-semibold text-indigo-700 px-3 py-2">&#9998; '.$label.'</summary>';
-        $f .= '<form method="post" action="'.$sendUrl.'" class="px-3 pb-3 flex flex-wrap items-end gap-2" onsubmit="return confirm(\'Send the feedback request to this address?\')">'.csrf_field();
-        $f .= '<div class="flex-1 min-w-[220px]"><label class="block text-[10px] font-semibold text-slate-400 uppercase mb-1">Customer email</label><input type="email" name="email" required value="'.h($custEmail).'" data-testid="feedback-edit-email" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-300"></div>';
-        $f .= '<button type="submit" data-testid="feedback-edit-send" class="rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; Update &amp; send</button>';
-        $f .= '</form></details>';
-        return $f;
-    };
-
-    if (!$row) {
-        if (!$hasEmail) {
-            $h .= '<p class="text-xs text-slate-400" data-testid="feedback-no-email">No valid customer email on file &mdash; use <b>Edit email &amp; send</b> below to enter a valid address.</p>';
-            $h .= $editForm('Edit email &amp; send');
-        } else {
-            $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a real feedback-request email to '.h($custEmail).' now?\')">'.csrf_field();
-            $h .= '<button type="submit" data-testid="feedback-request-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; Request feedback by email</button>';
-            $h .= '</form>';
-            $h .= '<p class="text-[11px] text-slate-400 mt-1.5">Sends to <b>'.h($custEmail).'</b>, reply-to and a copy go to your company mailbox.</p>';
-            $h .= $editForm('Edit email address &amp; send');
-        }
-        return $h.'</div>';
+    $h .= '<p class="text-xs font-bold '.($hasReply ? 'text-emerald-800' : 'text-indigo-800').' mb-0.5">'.($hasReply ? '&#9989;' : '&#128231;').' Customer Feedback (Email)'.($hasReply ? ' &middot; <span class="text-emerald-700">reply received</span>' : '').'</p>';
+    $h .= '<p class="text-[11px] text-slate-500 mb-2">Send a real feedback request from your company mailbox; the customer\'s genuine reply is pulled back from that mailbox and shown here as an email thread. You can ask again at any time.</p>';
+    $h .= '<div class="flex flex-wrap items-center gap-2" data-testid="feedback-actions">';
+    if ($hasEmail) {
+        $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a real feedback-request email to '.h($custEmail).' now?\')">'.csrf_field();
+        $h .= '<button type="submit" data-testid="feedback-request-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; '.($rows ? 'Request feedback again' : 'Request feedback by email').'</button></form>';
     }
+    if ($pending && $box) $h .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="feedback-check-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#8635; Check for reply</button></form>';
+    $h .= '</div>';
+    if ($hasEmail) $h .= '<p class="text-[11px] text-slate-400 mt-1.5">Sends to <b>'.h($custEmail).'</b> (the order\'s original email), reply-to and a copy go to your company mailbox.</p>';
+    else $h .= '<p class="text-xs text-slate-400" data-testid="feedback-no-email">No valid customer email on file &mdash; use <b>Edit email address &amp; send</b> below to enter a valid address.</p>';
+    if ($pending && !$box) $h .= '<p class="text-[11px] text-rose-500 mt-1">No mailbox configured for this company, so replies cannot be read automatically.</p>';
+    $h .= '<details class="mt-2 rounded-lg border border-indigo-200 bg-white" data-testid="feedback-edit">';
+    $h .= '<summary class="list-none cursor-pointer select-none text-[11px] font-semibold text-indigo-700 px-3 py-2">&#9998; Edit email address &amp; send</summary>';
+    $h .= '<form method="post" action="'.$sendUrl.'" class="px-3 pb-3 flex flex-wrap items-end gap-2" onsubmit="return confirm(\'Send the feedback request to this address?\')">'.csrf_field();
+    $h .= '<div class="flex-1 min-w-[220px]"><label class="block text-[10px] font-semibold text-slate-400 uppercase mb-1">Send to email</label><input type="email" name="email" required value="'.h($custEmail).'" data-testid="feedback-edit-email" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-indigo-300"></div>';
+    $h .= '<button type="submit" data-testid="feedback-edit-send" class="rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#9993;&#65039; Send</button>';
+    $h .= '<p class="w-full text-[10px] text-slate-400">Only this request goes to the address you type &mdash; the customer\'s original email stays unchanged on the order and all documents. A reply to an edited address is not added to the dispute pack.</p>';
+    $h .= '</form></details>';
+    if ($rows) {
+        $h .= '<div class="mt-3 space-y-2" data-testid="feedback-requests-list">';
+        foreach ($rows as $i => $r) $h .= feedback_request_item_html($cid, $uid, $r, $i);
+        $h .= '</div>';
+    }
+    return $h.'</div>';
+}
 
+/* One sent feedback request (collapsible): timeline + the genuine reply, if any. */
+function feedback_request_item_html(int $cid, string $uid, array $row, int $i): string {
+    $hasReply = feedback_has_reply($row);
+    $edited = (int)($row['email_edited'] ?? 0) === 1;
     $sentAt = $row['sent_at'] ? date('M j, Y g:i A', strtotime((string)$row['sent_at'])) : '';
     $subjClean = trim(preg_replace('/\s*\[FB-[A-Z0-9]+\]\s*$/i', '', (string)$row['subject']));
-    $statusLabel = $hasReply ? 'Reply received' : 'Awaiting reply';
     $statusCls = $hasReply ? 'bg-emerald-500 text-white' : 'bg-amber-100 text-amber-800';
     $threadCls = $hasReply ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 bg-white';
-    $steps = feedback_timeline_steps($row, false);
-    $h .= '<details class="group rounded-lg border '.$threadCls.'"'.($hasReply ? ' open' : '').' data-testid="feedback-thread">';
-    $h .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-3 py-2.5" data-testid="feedback-thread-toggle">';
+    $h = '<details class="group rounded-lg border '.$threadCls.'"'.($hasReply && $i === 0 ? ' open' : '').' data-testid="feedback-thread-'.$i.'">';
+    $h .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-3 py-2.5" data-testid="feedback-thread-toggle-'.$i.'">';
     $h .= '<span class="shrink-0 text-slate-300 transition-transform group-open:rotate-180">&#9662;</span>';
-    $h .= '<span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-800 break-words">&#128231; '.h($subjClean).'</span><span class="block text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to '.h((string)$row['customer_email']).'</span></span>';
-    $h .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.$statusCls.'">'.($hasReply ? '&#10003; ' : '&#8987; ').$statusLabel.'</span>';
-    $h .= '</summary>';
-    $h .= '<div class="border-t border-slate-100 px-3 py-3 space-y-3">';
-    $h .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Email timeline</p>'.feedback_timeline_html($steps, $uid).'</div>';
+    $h .= '<span class="min-w-0 flex-1"><span class="block text-xs font-bold text-slate-800 break-words">&#128231; '.h($subjClean).'</span><span class="block text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to '.h((string)$row['customer_email']).($edited ? ' <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500" data-testid="feedback-edited-badge-'.$i.'">edited address &middot; not in dispute pack</span>' : '').'</span></span>';
+    $h .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.$statusCls.'">'.($hasReply ? '&#10003; Reply received' : '&#8987; Awaiting reply').'</span>';
+    $h .= '</summary><div class="border-t border-slate-100 px-3 py-3 space-y-3">';
+    $h .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1.5">Email timeline</p>'.feedback_timeline_html(feedback_timeline_steps($row, false), $uid.'-'.$i).'</div>';
     if ($hasReply) {
         $replyAt = $row['reply_at'] ? date('M j, Y g:i A', strtotime((string)$row['reply_at'])) : '';
-        $snippet = mb_substr(trim((string)$row['reply_text']), 0, 240);
-        $h .= '<div class="rounded-lg bg-emerald-100 border border-emerald-300 p-2.5" data-testid="feedback-reply">';
+        $h .= '<div class="rounded-lg bg-emerald-100 border border-emerald-300 p-2.5" data-testid="feedback-reply-'.$i.'">';
         $h .= '<div class="text-[11px] font-semibold text-emerald-700">&#10003; Reply received from '.h((string)$row['reply_from']).($replyAt !== '' ? ' &middot; '.h($replyAt) : '').'</div>';
-        $h .= '<div class="text-slate-700 text-sm mt-1 whitespace-pre-line">'.h($snippet).(mb_strlen((string)$row['reply_text']) > 240 ? '&hellip;' : '').'</div></div>';
-        $h .= '<div class="flex flex-wrap gap-2">';
-        $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread" target="_blank" data-testid="feedback-thread-preview" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-4 py-2">&#128196; Preview thread</a>';
-        $h .= '<a href="/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread?dl=1" data-testid="feedback-thread-dl" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-3 py-2">&#8681; Download PDF</a>';
-        $h .= '</div>';
-    } else {
-        $h .= '<div class="flex flex-wrap gap-2">';
-        if ($box) $h .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="feedback-check-btn" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold px-4 py-2 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
-        else $h .= '<p class="text-[11px] text-rose-500">No mailbox configured for this company, so replies cannot be read automatically.</p>';
-        if ($hasEmail) $h .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send the feedback request to this customer again?\')">'.csrf_field().'<button type="submit" data-testid="feedback-resend-btn" class="inline-flex items-center gap-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold px-4 py-2 hover:bg-indigo-50">&#9993;&#65039; Re-send request</button></form>';
-        $h .= '</div>';
-        $h .= $editForm('Edit email address &amp; re-send');
+        $h .= '<div class="text-slate-700 text-sm mt-1 whitespace-pre-line">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</div></div>';
+        $doc = '/admin/company/'.$cid.'/doc/'.h($uid).'/feedback_thread?fid='.(int)$row['id'];
+        $h .= '<div class="flex flex-wrap gap-2"><a href="'.$doc.'" target="_blank" data-testid="feedback-thread-preview-'.$i.'" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-4 py-2">&#128196; Preview thread</a>';
+        $h .= '<a href="'.$doc.'&amp;dl=1" data-testid="feedback-thread-dl-'.$i.'" class="inline-flex items-center gap-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold px-3 py-2">&#8681; Download PDF</a></div>';
     }
-    $h .= '</div></details>';
-    return $h.'</div>';
+    return $h.'</div></details>';
 }
 
 /* Bundle ALL of one customer's documents (receipt + invoice + dispute shield +
@@ -3874,7 +3864,7 @@ function admin_customer_send_docs(array $company, string $email): void {
     csrf_check();
     $cid = (int)$company['id'];
     $email = trim($email);
-    $st = db()->prepare("SELECT * FROM orders WHERE company_id=? AND customer_email=? AND status='paid' ORDER BY created_at ASC");
+    $st = db()->prepare("SELECT * FROM orders WHERE company_id=? AND customer_email=? AND status IN ('paid','disputed','refunded','partially_refunded') ORDER BY created_at ASC");
     $st->execute([$cid, $email]);
     $orders = $st->fetchAll();
     $back = '/admin/company/'.$cid.'/customer/'.rawurlencode($email);
@@ -5201,36 +5191,30 @@ function staff_feedback_request_html(array $o): string {
     $email = trim((string)($o['customer_email'] ?? ''));
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return '';
     $masked = mask_email($email);
-    $row = function_exists('feedback_get') ? feedback_get($cid, $uid) : null;
-    $hasReply = $row && trim((string)($row['reply_text'] ?? '')) !== '';
+    $rows = function_exists('feedback_all') ? feedback_all($cid, $uid) : [];
+    $hasReply = false; $pending = false;
+    foreach ($rows as $r) { if (feedback_has_reply($r)) $hasReply = true; else $pending = true; }
     $sendUrl = '/staff/company/'.$cid.'/feedback/'.h($uid).'/send';
     $checkUrl = '/staff/company/'.$cid.'/feedback/'.h($uid).'/check';
     $wrapCls = $hasReply ? 'border-t-2 border-emerald-300 bg-emerald-50 -mx-1 px-1 rounded-lg' : 'border-t border-dashed border-indigo-200';
     $hh = '<div class="mt-2 pt-2 '.$wrapCls.' text-xs" data-testid="staff-fb-email-'.h($uid).'" data-replied="'.($hasReply ? '1' : '0').'">';
     $hh .= '<div class="text-[11px] font-bold '.($hasReply ? 'text-emerald-700' : 'text-indigo-700').' mb-1">'.($hasReply ? '&#9989;' : '&#128231;').' Customer Feedback (Email)'.($hasReply ? ' &middot; reply received' : '').'</div>';
-    if (!$row) {
-        $hh .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a feedback request email to this customer now?\')">'.csrf_field();
-        $hh .= '<button type="submit" data-testid="staff-fb-request-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 text-white text-xs font-bold px-3 py-1.5 hover:bg-indigo-700">&#9993; Send email &middot; request feedback</button></form>';
-        $hh .= '<div class="text-[11px] text-slate-400 mt-1">Sends to <b>'.h($masked).'</b> &middot; reply-to &amp; a copy go to the company mailbox.</div>';
-    } else {
+    $hh .= '<div class="flex flex-wrap items-center gap-1.5">';
+    $hh .= '<form method="post" action="'.$sendUrl.'" onsubmit="return confirm(\'Send a feedback request email to this customer now?\')">'.csrf_field();
+    $hh .= '<button type="submit" data-testid="staff-fb-request-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 text-white text-xs font-bold px-3 py-1.5 hover:bg-indigo-700">&#9993; '.($rows ? 'Request feedback again' : 'Send email &middot; request feedback').'</button></form>';
+    if ($pending) $hh .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="staff-fb-check-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[11px] font-bold px-2.5 py-1.5 hover:bg-indigo-50">&#8635; Check for reply</button></form>';
+    $hh .= '</div><div class="text-[11px] text-slate-400 mt-1">Sends to <b>'.h($masked).'</b> &middot; reply-to &amp; a copy go to the company mailbox.</div>';
+    foreach ($rows as $i => $row) {
+        $rep = feedback_has_reply($row);
         $sentAt = $row['sent_at'] ? date('M j, Y', strtotime((string)$row['sent_at'])) : '';
-        $statusLabel = $hasReply ? 'Reply received' : 'Awaiting reply';
-        $statusCls = $hasReply ? 'bg-emerald-500 text-white' : 'bg-amber-100 text-amber-800';
-        $threadCls = $hasReply ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 bg-white';
-        $steps = feedback_timeline_steps($row, true);
-        $hh .= '<details class="group rounded-lg border '.$threadCls.'"'.($hasReply ? ' open' : '').' data-testid="staff-fb-thread-'.h($uid).'">';
-        $hh .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-2.5 py-2" data-testid="staff-fb-thread-toggle-'.h($uid).'">';
+        $hh .= '<details class="group mt-1.5 rounded-lg border '.($rep ? 'border-emerald-300 bg-emerald-50/60' : 'border-slate-200 bg-white').'"'.($rep && $i === 0 ? ' open' : '').' data-testid="staff-fb-thread-'.h($uid).'-'.$i.'">';
+        $hh .= '<summary class="list-none cursor-pointer select-none flex items-center gap-2 px-2.5 py-2" data-testid="staff-fb-thread-toggle-'.h($uid).'-'.$i.'">';
         $hh .= '<span class="shrink-0 text-slate-300 transition-transform group-open:rotate-180">&#9662;</span>';
-        $hh .= '<span class="min-w-0 flex-1 text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to <b>'.h($masked).'</b></span>';
-        $hh .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.$statusCls.'">'.($hasReply ? '&#10003; ' : '&#8987; ').$statusLabel.'</span>';
-        $hh .= '</summary>';
-        $hh .= '<div class="border-t border-slate-100 px-2.5 py-2.5 space-y-2">';
-        $hh .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">Email timeline</p>'.feedback_timeline_html($steps, $uid).'</div>';
-        if ($hasReply) {
-            $hh .= '<div class="rounded-lg bg-emerald-50 border border-emerald-200 p-2" data-testid="staff-fb-reply-'.h($uid).'"><div class="text-[11px] font-semibold text-emerald-700">&#10003; Customer replied'.($row['reply_at'] ? ' &middot; '.h(date('M j, Y', strtotime((string)$row['reply_at']))) : '').'</div><p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed whitespace-pre-line">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</p></div>';
-        } else {
-            $hh .= '<form method="post" action="'.$checkUrl.'">'.csrf_field().'<button type="submit" data-testid="staff-fb-check-'.h($uid).'" class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold px-2.5 py-1 hover:bg-indigo-700">&#8635; Check for reply</button></form>';
-        }
+        $hh .= '<span class="min-w-0 flex-1 text-[11px] text-slate-500">Request sent'.($sentAt !== '' ? ' on <b>'.h($sentAt).'</b>' : '').' to <b>'.h(mask_email((string)$row['customer_email'])).'</b></span>';
+        $hh .= '<span class="shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold '.($rep ? 'bg-emerald-500 text-white' : 'bg-amber-100 text-amber-800').'">'.($rep ? '&#10003; Reply received' : '&#8987; Awaiting reply').'</span>';
+        $hh .= '</summary><div class="border-t border-slate-100 px-2.5 py-2.5 space-y-2">';
+        $hh .= '<div><p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">Email timeline</p>'.feedback_timeline_html(feedback_timeline_steps($row, true), $uid.'-'.$i).'</div>';
+        if ($rep) $hh .= '<div class="rounded-lg bg-emerald-50 border border-emerald-200 p-2" data-testid="staff-fb-reply-'.h($uid).'-'.$i.'"><div class="text-[11px] font-semibold text-emerald-700">&#10003; Customer replied'.($row['reply_at'] ? ' &middot; '.h(date('M j, Y', strtotime((string)$row['reply_at']))) : '').'</div><p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed whitespace-pre-line">'.h(mb_strimwidth(trim((string)$row['reply_text']), 0, 240, '…')).'</p></div>';
         $hh .= '</div></details>';
     }
     return $hh.'</div>';
@@ -5941,7 +5925,7 @@ function admin_customer_detail_page(string $uid, bool $fragment = false): void {
     $hasFb = $fbTxt !== '' || !empty($meta) || trim((string)($o['feedback_signature'] ?? '')) !== '';
     echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6" data-testid="customer-documents">';
     echo '<h2 class="font-bold text-slate-800 mb-3">&#128196; Documents</h2>';
-    if ($o['status'] !== 'paid') {
+    if (!in_array((string)$o['status'], ['paid','disputed','refunded','partially_refunded'], true)) {
         echo '<p class="text-sm text-slate-400" data-testid="customer-no-docs">No documents generated &mdash; these are created after a successful payment.</p>';
     } else {
         $docBtns = [
