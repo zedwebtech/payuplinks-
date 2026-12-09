@@ -61,6 +61,68 @@ function staff_feedback_check(array $company, array $order): void {
     redirect('/staff/company/'.$cid.'/'.(((string)$order['status'] === 'paid') ? 'customers' : 'transactions'));
 }
 
+/* Stat card with an optional small sub-note under the value. */
+function staff_stat_card(string $label, string $value, string $color, string $sub = ''): string {
+    $c = ['emerald'=>'text-emerald-600','brand'=>'text-brand-600','amber'=>'text-amber-600','rose'=>'text-rose-600'][$color] ?? 'text-slate-700';
+    $tone = ['emerald'=>'emerald','brand'=>'blue','amber'=>'amber','rose'=>'rose'][$color] ?? 'slate';
+    return '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 pl-stat pl-t-'.$tone.'">
+        <p class="text-xs font-semibold text-slate-400 uppercase">'.h($label).'</p>
+        <p class="mt-1 text-xl sm:text-2xl font-extrabold break-words '.$c.'">'.h($value).'</p>'
+        .($sub !== '' ? '<p class="mt-0.5 text-[11px] text-slate-400 leading-snug">'.$sub.'</p>' : '').'</div>';
+}
+
+/* The staff member's OWN sales that received a chargeback (their prefix only).
+ * A chargeback = status 'disputed' or a dispute id/reason was recorded. No
+ * won/lost outcome is read or shown - it is purely a "you got a chargeback" flag. */
+function staff_chargebacks(int $sid, ?int $cid = null): array {
+    $prefIds = staff_prefix_ids($sid);
+    if (!$prefIds) return [];
+    $cids = $cid !== null ? [$cid] : staff_company_ids($sid);
+    if (!$cids) return [];
+    $params = [];
+    $where = ['o.company_id IN ('.implode(',', array_fill(0, count($cids), '?')).')'];
+    foreach ($cids as $c) $params[] = $c;
+    $where[] = 'CAST(COALESCE(o.prefix_id, cp.prefix_id) AS INTEGER) IN ('.implode(',', array_fill(0, count($prefIds), '?')).')';
+    foreach ($prefIds as $p) $params[] = $p;
+    $where[] = "(o.status='disputed' OR COALESCE(o.dispute_id,'')<>'' OR COALESCE(o.dispute_reason,'')<>'')";
+    $sql = 'SELECT o.*, COALESCE(o.prefix_id, cp.prefix_id) AS prefix_id, c.name AS company_name
+        FROM orders o
+        LEFT JOIN customer_prefixes cp ON cp.company_id=o.company_id AND cp.customer_email=o.customer_email
+        JOIN companies c ON c.id=o.company_id
+        WHERE '.implode(' AND ', $where).' ORDER BY COALESCE(NULLIF(o.dispute_opened_at,\'\'),o.created_at) DESC';
+    $st = db()->prepare($sql); $st->execute($params);
+    return $st->fetchAll();
+}
+
+/* Red "you got a chargeback" notification for the staff user. A plain alert +
+ * the list of affected sales (customer email masked). Deliberately shows NO
+ * won/lost/pending status - just that a chargeback was received. */
+function staff_chargeback_alert_html(array $rows, bool $showCompany = false): string {
+    if (!$rows) return '';
+    $n = count($rows);
+    $h  = '<details class="group mb-6 rounded-2xl border border-rose-200 bg-rose-50 overflow-hidden" data-testid="staff-chargeback-alert" open>';
+    $h .= '<summary class="list-none cursor-pointer select-none flex items-center gap-3 px-5 py-4">';
+    $h .= '<span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600 text-lg">&#128737;&#65039;</span>';
+    $h .= '<span class="min-w-0 flex-1"><span class="block text-sm font-extrabold text-rose-800" data-testid="staff-chargeback-count">'.$n.' chargeback'.($n === 1 ? '' : 's').' on your sales</span>';
+    $h .= '<span class="block text-[11px] text-rose-600">A customer disputed '.($n === 1 ? 'a payment' : 'some payments').' you took &middot; it has been deducted from your business below. Tap to see which.</span></span>';
+    $h .= '<span class="shrink-0 text-rose-300 transition-transform group-open:rotate-180">&#9662;</span>';
+    $h .= '</summary>';
+    $h .= '<div class="border-t border-rose-200 divide-y divide-rose-100 bg-white/60">';
+    foreach ($rows as $r) {
+        $when = trim((string)($r['dispute_opened_at'] ?? '')) !== '' ? (string)$r['dispute_opened_at'] : (string)$r['created_at'];
+        $h .= '<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-5 py-2.5 text-xs" data-testid="staff-cb-row-'.h((string)$r['uid']).'">';
+        $h .= '<span class="font-bold text-slate-700">'.h((string)($r['customer_name'] ?: 'Customer')).'</span>';
+        $h .= '<span class="text-slate-500 font-mono">'.h(mask_email((string)$r['customer_email'])).'</span>';
+        if ($showCompany) $h .= '<span class="text-slate-400">'.h((string)$r['company_name']).'</span>';
+        $h .= '<span class="ml-auto font-extrabold text-rose-700">'.h(money((float)$r['amount'], (string)$r['currency'])).'</span>';
+        $h .= '<span class="w-full text-slate-400">'.h(date('M j, Y', strtotime($when))).' &middot; chargeback received</span>';
+        $h .= '</div>';
+    }
+    $h .= '</div></details>';
+    return $h;
+}
+
+
 function staff_home(array $staff): void {
     $sid = (int)$staff['id'];
     $cids = staff_company_ids($sid);
@@ -68,6 +130,7 @@ function staff_home(array $staff): void {
 
     layout_head('My Companies'); staff_topbar($staff);
     echo '<main class="max-w-4xl mx-auto px-4 py-8" data-testid="staff-home">'; render_flashes();
+    echo staff_chargeback_alert_html(staff_chargebacks($sid, null), true);
     echo '<h1 class="text-xl font-extrabold text-slate-800 mb-1">Your Companies</h1>';
     echo '<p class="text-sm text-slate-500 mb-4">Select a company to view its customers and payment links.</p>';
     if ($cids) echo '<div class="mb-6" data-testid="ais-bar">' . ais_bar_html($staff) . '</div>';
@@ -127,28 +190,44 @@ function staff_customers_page(array $staff, array $company, bool $portal = true)
     $rows = $stmt->fetchAll();
     $flt = $q['filters'];
     $total = count($rows);
-    $okN = 0; $failN = 0; $pendN = 0; $refunded = 0; $revenue = 0.0; $emails = [];
+    $okN = 0; $failN = 0; $pendN = 0; $refunded = 0; $revenue = 0.0; $fees = 0.0; $cbCount = 0; $cbAmt = 0.0; $rfAmt = 0.0; $emails = [];
     foreach ($rows as $r) {
         $st = (string)$r['status'];
-        if (in_array($st, ['paid','disputed','refunded','partially_refunded'], true)) { $okN++; $revenue += order_net_amount($r); }
+        $fx = (float)($r['fx_usd'] ?? 0) > 0 ? (float)$r['fx_usd'] : (currency_is_usd((string)($r['currency'] ?? '')) ? 1.0 : 0.0);
+        if (in_array($st, ['paid','disputed','refunded','partially_refunded'], true)) {
+            $okN++; $revenue += order_net_amount($r);
+            $fees += round((float)($r['fee_amount'] ?? 0) * $fx, 2);
+        }
         if ($st === 'failed') $failN++;
         if ($st === 'pending') $pendN++;
-        if (in_array($st, ['refunded','partially_refunded'], true)) $refunded++;
+        // Chargeback = disputed, or a dispute id/reason recorded (no won/lost read).
+        if ($st === 'disputed' || trim((string)($r['dispute_id'] ?? '')) !== '' || trim((string)($r['dispute_reason'] ?? '')) !== '') {
+            $cbCount++; $rf = (float)($r['refunded_amount'] ?? 0); $cbAmt += round(max(0.0, (float)$r['amount'] - $rf) * $fx, 2);
+        }
+        if (in_array($st, ['refunded','partially_refunded'], true)) {
+            $refunded++; $rf = (float)($r['refunded_amount'] ?? 0); if ($st === 'refunded' && $rf <= 0) $rf = (float)$r['amount']; $rfAmt += round($rf * $fx, 2);
+        }
         if (trim((string)$r['customer_email']) !== '') $emails[strtolower((string)$r['customer_email'])] = 1;
     }
+    $netBiz = round($revenue - $fees, 2);
     $rate = ($okN + $failN) > 0 ? round($okN / ($okN + $failN) * 100) : 0;
     [$per, $page, $allowed] = pager_params(10);
     $pageRows = array_slice($rows, ($page - 1) * $per, $per);
     $self = '/staff/company/'.$cid.'/'.$tab;
 
     staff_company_shell($staff, $company, $portal ? 'Portal Customers' : 'Recent Transactions', $tab);
+    echo staff_chargeback_alert_html(staff_chargebacks($sid, $cid), false);
     if (!$portal) echo '<div class="mb-5" data-testid="ais-bar">' . ais_bar_html($staff) . '</div>';
     echo '<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6" data-testid="staff-'.$tab.'-stats">';
     if ($portal) {
-        echo stat_card('Total Revenue (net)', money($revenue), $revenue < 0 ? 'rose' : 'emerald');
-        echo stat_card('Customers', (string)count($emails), 'brand');
-        echo stat_card('Completed Sales', (string)$okN, 'brand');
-        echo stat_card('Refunded', (string)$refunded, 'amber');
+        $ded = [];
+        if ($fees > 0.004) $ded[] = '<span class="text-slate-500 font-semibold">-'.h(money($fees)).' fees</span>';
+        if ($cbAmt > 0.004) $ded[] = '<span class="text-rose-600 font-semibold">-'.h(money($cbAmt)).' chargebacks</span>';
+        if ($rfAmt > 0.004) $ded[] = '<span class="text-amber-600 font-semibold">-'.h(money($rfAmt)).' refunds</span>';
+        echo staff_stat_card('Net business', money($netBiz), $netBiz < 0 ? 'rose' : 'emerald', $ded ? 'after '.implode(' &middot; ', $ded) : 'no fees or chargebacks');
+        echo staff_stat_card('Customers', (string)count($emails), 'brand');
+        echo staff_stat_card('Completed Sales', (string)$okN, 'brand');
+        echo staff_stat_card('Chargebacks', (string)$cbCount, $cbCount > 0 ? 'rose' : 'emerald', $cbCount > 0 ? '-'.h(money($cbAmt)).' deducted' : 'none on your sales');
     } else {
         echo stat_card('Approved', (string)$okN, 'emerald');
         echo stat_card('Declined', (string)$failN, 'rose');
