@@ -110,6 +110,10 @@ Extract the uploaded zip (payup-links-project-20261206-104639.zip) and run it un
 - Verified on company 2: 16 chargebacks · $7,403.53 amount · $320.00 fees (16x$20) · $7,723.53 off balance; fee-save persisted end-to-end then cleared. Revenue KPIs ($95,267.38 month, 1,086 portal customers) left unchanged. DB restored pristine (admins=[admin], no fee overrides, integrity ok).
 - NOTE: delivered iter-14 zip predates iter 15-16 - rebuild before uploading.
 
+## Iteration 17 (2026-12-09)
+- Rebuilt the FULL deployment zip from the LIVE DB including iterations 15-16 (staff chargeback alerts + net business; admin chargeback fee). No-loss check 0 diffs; archive integrity ok; paid 1057, portal cust 1086; no real db.config.php.
+- DELIVERED: /dl/payup-links-updated-20261209-083141-07b0a79b.zip -> https://zip-preview-44--0eqyoykq.preview.emergentagent.com/dl/payup-links-updated-20261209-083141-07b0a79b.zip (HTTP 200, 8,405,012 bytes). Old dl zips removed.
+
 ## Notes
 - Delivered zip 2026-12-08: dl/payup-links-updated-20261208-215859.zip (~9.2MB, full code + SQLite snapshot of their data, integrity ok, 1044 paid / 10 companies). Excludes data/docs, data/cache, WAL; ships secret.key (same key that decrypts their data); ships only database/db.config.php.example (NOT a real db config) so the domain's MySQL config is preserved.
 - The user's production runs on MySQL/MariaDB (exports MySQL dumps for phpMyAdmin). New tables/code must be cross-DB.
